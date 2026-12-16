@@ -429,22 +429,6 @@
     const itemSearchResult = renderedResult;
 
     if (
-      !hasValidSuccessPayload(itemSearchResult) &&
-      itemSearchResult &&
-      itemSearchResult.ok === false &&
-      itemSearchResult.code === "parse_error"
-    ) {
-      renderedResult = await attemptRenderedFetch(
-        fetchRenderedScore,
-        {
-          asin,
-          sourceUrl,
-        },
-        sourceUrl
-      );
-    }
-
-    if (
       !hasValidSuccessPayload(renderedResult) &&
       itemSearchResult &&
       renderedResult &&

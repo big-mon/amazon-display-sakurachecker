@@ -616,7 +616,7 @@ test("checkSakuraScore normalizes cached score images and removes unsafe verdict
   }
 });
 
-test("checkSakuraScore reads the detail page when itemsearch cannot be parsed", async () => {
+test("checkSakuraScore does not try another fetch when extraction returns parse_error", async () => {
   const calls = [];
 
   const result = await apiClient.checkSakuraScore({
@@ -637,11 +637,8 @@ test("checkSakuraScore reads the detail page when itemsearch cannot be parsed", 
 
   assert.equal(result.ok, false);
   assert.equal(result.code, "parse_error");
-  assert.deepEqual(calls.map((call) => call.sourceUrl), [
-    "https://sakura-checker.jp/itemsearch/?word=QjA5NUpHSkNDNw==",
-    "https://sakura-checker.jp/search/B095JGJCC7/",
-  ]);
-  assert.equal(calls.some((call) => call.urlSearchProductUrl), false);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].urlSearchProductUrl, undefined);
 });
 
 test("checkSakuraScore deletes an expired score entry when it is read", async () => {
@@ -889,11 +886,7 @@ test("checkSakuraScore does not search by product URL after an itemsearch parse 
 
   assert.equal(result.ok, false);
   assert.equal(result.code, "parse_error");
-  assert.deepEqual(calls.map((call) => call.sourceUrl), [
-    "https://sakura-checker.jp/itemsearch/?word=QjBENVJKNUJEWA==",
-    "https://sakura-checker.jp/search/B0D5RJ5BDX/",
-  ]);
-  assert.equal(calls.some((call) => call.urlSearchProductUrl), false);
+  assert.equal(calls.length, 1);
 });
 
 test("checkSakuraScore stops when the product URL search returns parse_error", async () => {
