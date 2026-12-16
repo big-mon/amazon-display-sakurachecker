@@ -479,18 +479,27 @@
         typeof urlSearchProductUrl === "string" && urlSearchProductUrl.trim()
           ? urlSearchProductUrl.trim()
           : "";
-      if (normalizedProductUrl) {
-        await submitUrlSearch(tab.id, normalizedProductUrl, effectiveLoadTimeoutMs);
-      }
       await injectParserWithRetry(tab.id, {
         timeoutMs: effectiveRenderTimeoutMs,
         pollIntervalMs,
       });
-      return await pollExtractedScore(tab.id, {
+
+      let extractionResult = await pollExtractedScore(tab.id, {
         asin,
         timeoutMs: effectiveRenderTimeoutMs,
         pollIntervalMs,
       });
+
+      if (normalizedProductUrl && (!extractionResult || !extractionResult.ok)) {
+        await submitUrlSearch(tab.id, normalizedProductUrl, effectiveLoadTimeoutMs);
+        extractionResult = await pollExtractedScore(tab.id, {
+          asin,
+          timeoutMs: effectiveRenderTimeoutMs,
+          pollIntervalMs,
+        });
+      }
+
+      return extractionResult;
     } finally {
       if (tab && typeof tab.id === "number") {
         await tabsRemove(tab.id);

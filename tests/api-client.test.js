@@ -789,14 +789,6 @@ test("checkSakuraScore falls back to an Amazon product URL search when itemsearc
         };
       }
 
-      if (!options.urlSearchProductUrl) {
-        return {
-          ok: false,
-          code: "not_found",
-          message: "The product was not found on Sakura Checker.",
-        };
-      }
-
       return {
         ok: true,
         score: {
@@ -816,10 +808,6 @@ test("checkSakuraScore falls back to an Amazon product URL search when itemsearc
     {
       asin: "B0BJDY6D1W",
       sourceUrl: "https://sakura-checker.jp/itemsearch/?word=QjBCSkRZNkQxVw==",
-    },
-    {
-      asin: "B0BJDY6D1W",
-      sourceUrl: "https://sakura-checker.jp/search/B0BJDY6D1W/",
     },
     {
       asin: "B0BJDY6D1W",
@@ -847,14 +835,6 @@ test("checkSakuraScore falls back to a product URL search when itemsearch requir
         };
       }
 
-      if (!options.urlSearchProductUrl) {
-        return {
-          ok: false,
-          code: "not_found",
-          message: "The product was not found on Sakura Checker.",
-        };
-      }
-
       return {
         ok: true,
         score: {
@@ -879,10 +859,6 @@ test("checkSakuraScore falls back to a product URL search when itemsearch requir
     {
       asin: "B0D5RJ5BDX",
       sourceUrl: "https://sakura-checker.jp/itemsearch/?word=QjBENVJKNUJEWA==",
-    },
-    {
-      asin: "B0D5RJ5BDX",
-      sourceUrl: "https://sakura-checker.jp/search/B0D5RJ5BDX/",
     },
     {
       asin: "B0D5RJ5BDX",
@@ -938,14 +914,6 @@ test("checkSakuraScore stops when the product URL search returns parse_error", a
         };
       }
 
-      if (!options.urlSearchProductUrl) {
-        return {
-          ok: false,
-          code: "not_found",
-          message: "The product was not found on Sakura Checker.",
-        };
-      }
-
       return {
         ok: false,
         code: "parse_error",
@@ -962,10 +930,6 @@ test("checkSakuraScore stops when the product URL search returns parse_error", a
     {
       asin: "B0FPWXKNCK",
       sourceUrl: "https://sakura-checker.jp/itemsearch/?word=QjBGUFdYS05DSw==",
-    },
-    {
-      asin: "B0FPWXKNCK",
-      sourceUrl: "https://sakura-checker.jp/search/B0FPWXKNCK/",
     },
     {
       asin: "B0FPWXKNCK",
@@ -994,6 +958,10 @@ test("checkSakuraScore prefers a detail page score after product URL search retu
       }
 
       if (calls.length === 2) {
+        assert.equal(
+          options.urlSearchProductUrl,
+          "https://www.amazon.co.jp/dp/B0FPWXKNCK"
+        );
         return {
           ok: true,
           score: {
@@ -1139,14 +1107,13 @@ test("checkSakuraScore stops after the ASIN itemsearch retry still requires a pr
 
   assert.equal(result.ok, false);
   assert.equal(result.code, "url_search_required");
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 3);
   assert.deepEqual(calls.map((call) => call.sourceUrl), [
     "https://sakura-checker.jp/itemsearch/?word=QjBCSkRZNkQxVw==",
     "https://sakura-checker.jp/search/B0BJDY6D1W/",
-    "https://sakura-checker.jp/search/B0BJDY6D1W/",
     "https://sakura-checker.jp/itemsearch/?word=QjBCSkRZNkQxVw==",
   ]);
-  assert.equal(calls[2].urlSearchProductUrl, "https://www.amazon.co.jp/dp/B0BJDY6D1W");
+  assert.equal(calls[1].urlSearchProductUrl, "https://www.amazon.co.jp/dp/B0BJDY6D1W");
 });
 
 test("checkSakuraScore deduplicates concurrent requests for the same ASIN", async () => {
@@ -1238,13 +1205,9 @@ test("checkSakuraScore deduplicates concurrent requests for the same ASIN even w
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(resolvers.length, 2);
   assert.equal(startedRequests.length, 2);
-  assert.equal(
-    startedRequests.filter((request) => request.urlSearchProductUrl).length,
-    0
-  );
   assert.deepEqual(startedRequests[1], {
     asin: "B0D5RJ5BDX",
-    urlSearchProductUrl: null,
+    urlSearchProductUrl: "https://www.amazon.co.jp/dp/B0D5RJ5BDX",
     sourceUrl: "https://sakura-checker.jp/search/B0D5RJ5BDX/",
   });
 
@@ -1265,6 +1228,47 @@ test("checkSakuraScore deduplicates concurrent requests for the same ASIN even w
     "https://sakura-checker.jp/itemsearch/?word=QjBENVJKNUJEWA==",
     "https://sakura-checker.jp/search/B0D5RJ5BDX/",
   ]);
+});
+
+test("checkSakuraScore uses the detail score from the URL-search tab before submitting the form", async () => {
+  const calls = [];
+
+  const result = await apiClient.checkSakuraScore({
+    asin: "B0BJDY6D1W",
+    forceRefresh: true,
+    fetchRenderedScoreImpl: async (options) => {
+      calls.push(options);
+      assert.equal(calls.length <= 2, true);
+
+      if (calls.length === 1) {
+        return {
+          ok: false,
+          code: "url_search_required",
+          message: "Sakura Checker asked for an Amazon product URL search.",
+        };
+      }
+
+      assert.equal(
+        options.urlSearchProductUrl,
+        "https://www.amazon.co.jp/dp/B0BJDY6D1W"
+      );
+      return {
+        ok: true,
+        score: {
+          kind: "text",
+          value: "4.12",
+          suffix: "/5",
+        },
+        verdict: null,
+      };
+    },
+    waitImpl: async () => {},
+    randomImpl: () => 0,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.score.value, "4.12");
+  assert.equal(calls.length, 2);
 });
 
 test("checkSakuraScore serializes concurrent requests for different ASINs", async () => {

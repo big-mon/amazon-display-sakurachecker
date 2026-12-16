@@ -428,14 +428,11 @@
     );
     const itemSearchResult = renderedResult;
 
-    // Itemsearch no longer includes the product score. Read the detail page
-    // before submitting the header search form, which navigates away from it.
     if (
       !hasValidSuccessPayload(itemSearchResult) &&
       itemSearchResult &&
       itemSearchResult.ok === false &&
-      (itemSearchResult.code === "parse_error" ||
-        shouldRetryWithBackupSearch(itemSearchResult))
+      itemSearchResult.code === "parse_error"
     ) {
       renderedResult = await attemptRenderedFetch(
         fetchRenderedScore,

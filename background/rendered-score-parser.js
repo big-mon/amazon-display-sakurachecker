@@ -93,6 +93,13 @@
     return "";
   }
 
+  const SPACER_GIF_SRC =
+    "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+  function isSpacerScoreSrc(value) {
+    return typeof value === "string" && value.trim() === SPACER_GIF_SRC;
+  }
+
   function resolveImageUrl(context, value) {
     const rawValue = typeof value === "string" ? value.trim() : "";
     if (!rawValue) {
@@ -194,9 +201,9 @@
     const script = onload.replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) =>
       String.fromCharCode(parseInt(hex, 16))
     );
-    const payloadNameMatch =
-      script.match(/_s\s*=\s*this\[(['"])getAttribute\1\]\(\s*(['"])([^'"]+)\2\s*\)/) ||
-      script.match(/_s\s*=\s*this\.getAttribute\(\s*(['"])([^'"]+)\1\s*\)/);
+    const payloadNameMatch = script.match(
+      /_s\s*=\s*this\[(['"])getAttribute\1\]\(\s*(['"])([^'"]+)\2\s*\)/
+    );
     const sizeMatch = script.match(/_n\s*=\s*(\d+)\s*;\s*var\s+_m\s*=\s*(\d+)/);
     if (!payloadNameMatch || !sizeMatch) {
       return null;
@@ -229,11 +236,16 @@
 
     const attributeSrc =
       typeof image.getAttribute === "function" ? image.getAttribute("src") : null;
-    const src = resolveImageUrl(
-      context,
-      decodeObfuscatedScoreSrc(image) ||
-        (attributeSrc !== null ? attributeSrc : image.src || "")
-    );
+    const initialSrc = attributeSrc !== null ? attributeSrc : image.src || "";
+    let candidateSrc = initialSrc;
+    if (isSpacerScoreSrc(initialSrc)) {
+      const decoded = decodeObfuscatedScoreSrc(image);
+      if (!decoded) {
+        return null;
+      }
+      candidateSrc = decoded;
+    }
+    const src = resolveImageUrl(context, candidateSrc);
     if (!src) {
       return null;
     }
@@ -557,17 +569,28 @@
         const visibleHasScore = visibleWrapCandidates.some((itemInfo) =>
           getRatingImages(context, itemInfo.querySelectorAll("p.item-rating")).length
         );
+        const scoredWrapCandidates = ambiguousWrapCandidates.filter(
+          (itemInfo) =>
+            getRatingImages(context, itemInfo.querySelectorAll("p.item-rating")).length
+        );
 
-        // The product page hides the scored cards and leaves a visible loader.
-        // A loader with no rating image is not the score, so read the cards
-        // that already contain one.
+        const blockedHiddenScorePick =
+          visibleWrapCandidates.length &&
+          !visibleHasScore &&
+          scoredWrapCandidates.length !== 1;
+
         if (visibleWrapCandidates.length && visibleHasScore) {
           scopedCandidates = visibleWrapCandidates;
-        } else if (visibleWrapCandidates.length && allowAmbiguousMatches) {
-          scopedCandidates = ambiguousWrapCandidates;
+        } else if (visibleWrapCandidates.length && !visibleHasScore) {
+          scopedCandidates =
+            scoredWrapCandidates.length === 1 ? scoredWrapCandidates : [];
         } else if (singleCardWrapCandidates.length) {
           scopedCandidates = singleCardWrapCandidates;
-        } else if (allowAmbiguousMatches && ambiguousWrapCandidates.length) {
+        } else if (
+          allowAmbiguousMatches &&
+          ambiguousWrapCandidates.length &&
+          !blockedHiddenScorePick
+        ) {
           scopedCandidates = ambiguousWrapCandidates;
         } else {
           scopedCandidates = [];
