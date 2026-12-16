@@ -801,16 +801,17 @@ test("checkSakuraScore falls back to an Amazon product URL search when itemsearc
   });
 
   assert.equal(result.ok, true);
-  assert.equal(calls.length, 2);
-  assert.deepEqual(calls[0], {
-    asin: "B0BJDY6D1W",
-    sourceUrl: "https://sakura-checker.jp/itemsearch/?word=QjBCSkRZNkQxVw==",
-  });
-  assert.deepEqual(calls[1], {
-    asin: "B0BJDY6D1W",
-    sourceUrl: "https://sakura-checker.jp/search/B0BJDY6D1W/",
-    urlSearchProductUrl: "https://www.amazon.co.jp/dp/B0BJDY6D1W",
-  });
+  assert.deepEqual(calls, [
+    {
+      asin: "B0BJDY6D1W",
+      sourceUrl: "https://sakura-checker.jp/itemsearch/?word=QjBCSkRZNkQxVw==",
+    },
+    {
+      asin: "B0BJDY6D1W",
+      sourceUrl: "https://sakura-checker.jp/search/B0BJDY6D1W/",
+      urlSearchProductUrl: "https://www.amazon.co.jp/dp/B0BJDY6D1W",
+    },
+  ]);
 });
 
 test("checkSakuraScore falls back to a product URL search when itemsearch requires it even if a product title is available", async () => {
@@ -950,6 +951,10 @@ test("checkSakuraScore prefers a detail page score after product URL search retu
       }
 
       if (calls.length === 2) {
+        assert.equal(
+          options.urlSearchProductUrl,
+          "https://www.amazon.co.jp/dp/B0FPWXKNCK"
+        );
         return {
           ok: true,
           score: {
@@ -1101,6 +1106,7 @@ test("checkSakuraScore stops after the ASIN itemsearch retry still requires a pr
     "https://sakura-checker.jp/search/B0BJDY6D1W/",
     "https://sakura-checker.jp/itemsearch/?word=QjBCSkRZNkQxVw==",
   ]);
+  assert.equal(calls[1].urlSearchProductUrl, "https://www.amazon.co.jp/dp/B0BJDY6D1W");
 });
 
 test("checkSakuraScore deduplicates concurrent requests for the same ASIN", async () => {
@@ -1192,10 +1198,6 @@ test("checkSakuraScore deduplicates concurrent requests for the same ASIN even w
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(resolvers.length, 2);
   assert.equal(startedRequests.length, 2);
-  assert.equal(
-    startedRequests.filter((request) => request.urlSearchProductUrl).length,
-    1
-  );
   assert.deepEqual(startedRequests[1], {
     asin: "B0D5RJ5BDX",
     urlSearchProductUrl: "https://www.amazon.co.jp/dp/B0D5RJ5BDX",
@@ -1219,6 +1221,47 @@ test("checkSakuraScore deduplicates concurrent requests for the same ASIN even w
     "https://sakura-checker.jp/itemsearch/?word=QjBENVJKNUJEWA==",
     "https://sakura-checker.jp/search/B0D5RJ5BDX/",
   ]);
+});
+
+test("checkSakuraScore uses the detail score from the URL-search tab before submitting the form", async () => {
+  const calls = [];
+
+  const result = await apiClient.checkSakuraScore({
+    asin: "B0BJDY6D1W",
+    forceRefresh: true,
+    fetchRenderedScoreImpl: async (options) => {
+      calls.push(options);
+      assert.equal(calls.length <= 2, true);
+
+      if (calls.length === 1) {
+        return {
+          ok: false,
+          code: "url_search_required",
+          message: "Sakura Checker asked for an Amazon product URL search.",
+        };
+      }
+
+      assert.equal(
+        options.urlSearchProductUrl,
+        "https://www.amazon.co.jp/dp/B0BJDY6D1W"
+      );
+      return {
+        ok: true,
+        score: {
+          kind: "text",
+          value: "4.12",
+          suffix: "/5",
+        },
+        verdict: null,
+      };
+    },
+    waitImpl: async () => {},
+    randomImpl: () => 0,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.score.value, "4.12");
+  assert.equal(calls.length, 2);
 });
 
 test("checkSakuraScore serializes concurrent requests for different ASINs", async () => {

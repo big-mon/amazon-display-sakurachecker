@@ -373,21 +373,9 @@ test("fetchRenderedScore returns terminal extraction errors without retrying for
   }
 });
 
-test("fetchRenderedScore can trigger a Sakura Checker product URL search before extracting", async () => {
+test("fetchRenderedScore returns the detail score from the same tab before URL search submits", async () => {
   const stub = installChromeStub({
-    scriptResponder(details, _callCount, submissionState) {
-      if (
-        Array.isArray(details.args) &&
-        details.args.length === 1 &&
-        typeof details.args[0] === "string" &&
-        /amazon\.co\.jp\/dp\/B0BJDY6D1W/.test(details.args[0])
-      ) {
-        return runSearchScript(details, {
-          requestSubmitCalls: submissionState.requestSubmitCalls,
-          submitCalls: submissionState.submitCalls,
-        });
-      }
-
+    scriptResponder() {
       return {
         ok: true,
         score: {
@@ -411,13 +399,68 @@ test("fetchRenderedScore can trigger a Sakura Checker product URL search before 
 
     assert.equal(result.ok, true);
     assert.equal(stub.createCalls.length, 1);
-    assert.equal(stub.extractCalls, 2);
-    assert.equal(stub.executeDetails.length, 3);
-    assert.deepEqual(stub.executeDetails[0].args, ["https://www.amazon.co.jp/dp/B0BJDY6D1W"]);
-    assert.deepEqual(stub.executeDetails[1].files, ["background/rendered-score-parser.js"]);
-    assert.deepEqual(stub.executeDetails[2].args, ["B0BJDY6D1W"]);
-    assert.deepEqual(stub.requestSubmitCalls, ["https://www.amazon.co.jp/dp/B0BJDY6D1W"]);
+    assert.equal(stub.extractCalls, 1);
+    assert.deepEqual(stub.executeDetails[0].files, ["background/rendered-score-parser.js"]);
+    assert.deepEqual(stub.executeDetails[1].args, ["B0BJDY6D1W"]);
+    assert.deepEqual(stub.requestSubmitCalls, []);
     assert.deepEqual(stub.submitCalls, []);
+  } finally {
+    stub.cleanup();
+  }
+});
+
+test("fetchRenderedScore can trigger a Sakura Checker product URL search after the detail read fails", async () => {
+  const stub = installChromeStub({
+    scriptResponder(details, callCount, submissionState) {
+      if (
+        Array.isArray(details.args) &&
+        details.args.length === 1 &&
+        typeof details.args[0] === "string" &&
+        /amazon\.co\.jp\/dp\/B0BJDY6D1W/.test(details.args[0])
+      ) {
+        return runSearchScript(details, {
+          requestSubmitCalls: submissionState.requestSubmitCalls,
+          submitCalls: submissionState.submitCalls,
+        });
+      }
+
+      if (callCount === 1) {
+        return {
+          ok: false,
+          code: "not_found",
+          message: "The product was not found on Sakura Checker.",
+          retryable: false,
+        };
+      }
+
+      return {
+        ok: true,
+        score: {
+          kind: "visual-image",
+          images: [{ src: "data:image/png;base64,BBBB", alt: "4" }],
+          suffix: "/5",
+        },
+        verdict: null,
+      };
+    },
+  });
+
+  try {
+    const result = await renderedScoreClient.fetchRenderedScore({
+      asin: "B0BJDY6D1W",
+      sourceUrl: "https://sakura-checker.jp/search/B0BJDY6D1W/",
+      urlSearchProductUrl: "https://www.amazon.co.jp/dp/B0BJDY6D1W",
+      timeoutMs: 200,
+      pollIntervalMs: 1,
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(stub.extractCalls, 3);
+    assert.deepEqual(stub.executeDetails[0].files, ["background/rendered-score-parser.js"]);
+    assert.deepEqual(stub.executeDetails[1].args, ["B0BJDY6D1W"]);
+    assert.deepEqual(stub.executeDetails[2].args, ["https://www.amazon.co.jp/dp/B0BJDY6D1W"]);
+    assert.deepEqual(stub.executeDetails[3].args, ["B0BJDY6D1W"]);
+    assert.deepEqual(stub.requestSubmitCalls, ["https://www.amazon.co.jp/dp/B0BJDY6D1W"]);
   } finally {
     stub.cleanup();
   }
@@ -426,7 +469,7 @@ test("fetchRenderedScore can trigger a Sakura Checker product URL search before 
 test("fetchRenderedScore drains the reload wait when URL search submission fails", async () => {
   const stub = installChromeStub({
     simulateUrlSearchReload: false,
-    scriptResponder(details) {
+    scriptResponder(details, callCount) {
       if (
         Array.isArray(details.args) &&
         details.args.length === 1 &&
@@ -436,6 +479,15 @@ test("fetchRenderedScore drains the reload wait when URL search submission fails
         return {
           ok: false,
           message: "The Sakura Checker search form is not available.",
+        };
+      }
+
+      if (callCount === 1) {
+        return {
+          ok: false,
+          code: "not_found",
+          message: "The product was not found on Sakura Checker.",
+          retryable: false,
         };
       }
 
@@ -478,7 +530,7 @@ test("fetchRenderedScore drains the reload wait when URL search submission fails
 
 test("fetchRenderedScore falls back to form.submit when requestSubmit is unavailable", async () => {
   const stub = installChromeStub({
-    scriptResponder(details, _callCount, submissionState) {
+    scriptResponder(details, callCount, submissionState) {
       if (
         Array.isArray(details.args) &&
         details.args.length === 1 &&
@@ -490,6 +542,15 @@ test("fetchRenderedScore falls back to form.submit when requestSubmit is unavail
           submitCalls: submissionState.submitCalls,
           hasRequestSubmit: false,
         });
+      }
+
+      if (callCount === 1) {
+        return {
+          ok: false,
+          code: "not_found",
+          message: "The product was not found on Sakura Checker.",
+          retryable: false,
+        };
       }
 
       return {

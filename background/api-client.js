@@ -426,10 +426,16 @@
       },
       sourceUrl
     );
+    const itemSearchResult = renderedResult;
 
     if (
-      Boolean(renderedResult && renderedResult.code === "url_search_required") ||
-      shouldRetryWithBackupSearch(renderedResult)
+      !hasValidSuccessPayload(renderedResult) &&
+      itemSearchResult &&
+      renderedResult &&
+      renderedResult.code !== "blocked" &&
+      renderedResult.code !== "network_error" &&
+      (itemSearchResult.code === "url_search_required" ||
+        shouldRetryWithBackupSearch(itemSearchResult))
     ) {
       renderedResult = await attemptRenderedFetch(
         fetchRenderedScore,

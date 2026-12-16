@@ -1,5 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const { parseHTML } = require("linkedom");
 
 const fixtures = require("./fixtures.js");
@@ -62,7 +64,6 @@ test("extractRenderedScore filters unsafe image URLs and normalizes supported Sa
 
   const acceptedUrls = [
     ["data:image/png;base64,AAAA", "data:image/png;base64,AAAA"],
-    ["data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"],
     ["/images/score.png", "https://sakura-checker.jp/images/score.png"],
     ["//sakura-checker.jp/images/score.png", "https://sakura-checker.jp/images/score.png"],
     ["https://sakura-checker.jp/images/score.png", "https://sakura-checker.jp/images/score.png"],
@@ -115,6 +116,61 @@ test("extractRenderedScore omits an unsafe verdict image while preserving safe s
     kind: "text-verdict",
     lines: ["Amazonと同等のスコア"],
   });
+});
+
+test("extractRenderedScore keeps the page-provided png when src is already decoded", () => {
+  const existingPng =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAAMElEQVR42mP8z8BQz0AEYBxVSFNGAEY9U4YBRj1ThgFGPVNGgFHPlGGATgMAuRQWhGiG9R8AAAAASUVORK5CYII=";
+  const document = parseDocument(`
+    <!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <div class="item-info">
+          <p class="item-rating"><span><img src="${existingPng}" alt="page-score" hdu6azd_gwjze8="invalid" onload="var _s=this.getAttribute('hdU6azd_GWjZE8');var _n=75;var _m=73;"></span>/5</p>
+        </div>
+      </body>
+    </html>
+  `);
+  const result = renderedParser.extractRenderedScore(document);
+
+  assert.equal(result.ok, true);
+  assert.equal(result.score.images[0].src, existingPng);
+});
+
+test("extractRenderedScore does not treat a spacer gif as a score image", () => {
+  const document = parseDocument(`
+    <!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <div class="item-info">
+          <p class="item-rating"><span><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="missing"></span>/5</p>
+        </div>
+      </body>
+    </html>
+  `);
+  const result = renderedParser.extractRenderedScore(document);
+
+  assert.equal(result.ok, false);
+  assert.equal(result.score, undefined);
+});
+
+test("extractRenderedScore reads the injected score from the single-class sakuraBlock", () => {
+  for (const asin of ["B095JGJCC7", "B0BZH6RDDW"]) {
+    const html = fs.readFileSync(
+      path.join(__dirname, "fixtures", `rendered-${asin}.html`),
+      "utf8"
+    );
+    const result = renderedParser.extractRenderedScore(
+      parseDocument(html, `https://sakura-checker.jp/search/${asin}/`),
+      asin
+    );
+    assert.equal(result.ok, true, asin);
+    assert.equal(result.score.suffix, "%", asin);
+    assert.ok(result.score.images.length >= 1, asin);
+    assert.match(result.score.images[0].src, /^data:image\/png;base64,iVBORw0KGgo/, asin);
+    assert.equal(result.score.images.some((image) => image.alt === "decoy-score"), false, asin);
+    assert.match(result.verdict.image.src, /sakura_lv(00|100)\.png$/, asin);
+  }
 });
 
 test("extractRenderedScore reads the legacy /5 product card with verdict", () => {

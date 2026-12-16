@@ -93,6 +93,13 @@
     return "";
   }
 
+  const SPACER_GIF_SRC =
+    "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+  function isSpacerScoreSrc(value) {
+    return typeof value === "string" && value.trim() === SPACER_GIF_SRC;
+  }
+
   function resolveImageUrl(context, value) {
     const rawValue = typeof value === "string" ? value.trim() : "";
     if (!rawValue) {
@@ -135,10 +142,11 @@
 
     const attributeSrc =
       typeof image.getAttribute === "function" ? image.getAttribute("src") : null;
-    const src = resolveImageUrl(
-      context,
-      attributeSrc !== null ? attributeSrc : image.src || ""
-    );
+    const initialSrc = attributeSrc !== null ? attributeSrc : image.src || "";
+    if (isSpacerScoreSrc(initialSrc)) {
+      return null;
+    }
+    const src = resolveImageUrl(context, initialSrc);
     if (!src) {
       return null;
     }
@@ -610,8 +618,18 @@
     };
   }
 
+  function modernScoreScope(context) {
+    const blocks = Array.from(context.root.querySelectorAll(".sakuraBlock"));
+    return blocks.find((block) => block.classList && block.classList.length === 1) || null;
+  }
+
   function extractModernScore(context) {
-    const alertRoot = context.root.querySelector(".sakura-alert");
+    const uniqueBlock = modernScoreScope(context);
+    const alertRoot = uniqueBlock
+      ? Array.from(uniqueBlock.querySelectorAll(".sakura-alert")).find(
+          (alert) => !/display\s*:\s*none/i.test(String(alert.getAttribute("style") || ""))
+        )
+      : context.root.querySelector(".sakura-alert");
     const scoreRoot = alertRoot && alertRoot.querySelector(".sakura-num");
     if (!scoreRoot) {
       return null;
@@ -627,9 +645,10 @@
       return null;
     }
 
-    const verdictImage = getImagePayload(context, context.root.querySelector(".sakura-rating img"));
+    const scope = uniqueBlock || context.root;
+    const verdictImage = getImagePayload(context, scope.querySelector(".sakura-rating img"));
     const verdictLine = normalizeText(
-      (context.root.querySelector(".sakura-msg") || {}).textContent || ""
+      (scope.querySelector(".sakura-msg") || {}).textContent || ""
     );
 
     return {
@@ -767,9 +786,6 @@
     }
 
     const legacy = extractLegacyScore(context);
-    if (legacy && legacy.ok) {
-      return legacy;
-    }
 
     if (hasPendingVisibleRequestedLegacyCard(context)) {
       return createFailure(
@@ -782,6 +798,10 @@
     const modern = extractModernScore(context);
     if (modern) {
       return modern;
+    }
+
+    if (legacy && legacy.ok) {
+      return legacy;
     }
 
     const ambiguousLegacy = extractLegacyScore(context, { allowAmbiguousMatches: true });
