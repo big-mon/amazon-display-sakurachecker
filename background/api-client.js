@@ -426,10 +426,35 @@
       },
       sourceUrl
     );
+    const itemSearchResult = renderedResult;
+
+    // Itemsearch no longer includes the product score. Read the detail page
+    // before submitting the header search form, which navigates away from it.
+    if (
+      !hasValidSuccessPayload(itemSearchResult) &&
+      itemSearchResult &&
+      itemSearchResult.ok === false &&
+      (itemSearchResult.code === "parse_error" ||
+        shouldRetryWithBackupSearch(itemSearchResult))
+    ) {
+      renderedResult = await attemptRenderedFetch(
+        fetchRenderedScore,
+        {
+          asin,
+          sourceUrl,
+        },
+        sourceUrl
+      );
+    }
 
     if (
-      Boolean(renderedResult && renderedResult.code === "url_search_required") ||
-      shouldRetryWithBackupSearch(renderedResult)
+      !hasValidSuccessPayload(renderedResult) &&
+      itemSearchResult &&
+      renderedResult &&
+      renderedResult.code !== "blocked" &&
+      renderedResult.code !== "network_error" &&
+      (itemSearchResult.code === "url_search_required" ||
+        shouldRetryWithBackupSearch(itemSearchResult))
     ) {
       renderedResult = await attemptRenderedFetch(
         fetchRenderedScore,

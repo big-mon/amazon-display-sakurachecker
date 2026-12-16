@@ -1,5 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const { parseHTML } = require("linkedom");
 
 const fixtures = require("./fixtures.js");
@@ -117,6 +119,22 @@ test("extractRenderedScore omits an unsafe verdict image while preserving safe s
   });
 });
 
+test("extractRenderedScore reads the real score image hidden behind the spacer gif", () => {
+  const html = fs.readFileSync(
+    path.join(__dirname, "fixtures", "obfuscated-score-card.html"),
+    "utf8"
+  );
+  const result = renderedParser.extractRenderedScore(
+    parseDocument(html, "https://sakura-checker.jp/search/B0BZH6RDDW/"),
+    "B0BZH6RDDW"
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(result.score.suffix, "/5");
+  assert.equal(result.score.images.length, 1);
+  assert.match(result.score.images[0].src, /^data:image\/png;base64,iVBORw0KGgo/);
+});
+
 test("extractRenderedScore reads the legacy /5 product card with verdict", () => {
   const document = parseDocument(fixtures.realisticPageHtml);
   const result = renderedParser.extractRenderedScore(document);
@@ -220,6 +238,46 @@ test("extractRenderedScore preserves the best legacy card when wrapper-scoped si
   );
   assert.ok(result.verdict);
   assert.equal(result.verdict.image.src, "https://sakura-checker.jp/images/rv_level01.png");
+});
+
+test("extractRenderedScore reads a hidden score when the visible card is only a loader", () => {
+  const hiddenScoreImage = fixtures.sampleImageTag.replace(
+    'alt="score"',
+    'alt="hidden-score"'
+  );
+  const document = parseDocument(`
+    <!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <div class="item-review-wrap">
+          <div class="item-image">
+            <a href="https://www.amazon.co.jp/dp/B0BZH6RDDW/?tag=sakurachecker-22"></a>
+          </div>
+          <div class="item-info scored" style="display: none;">
+            <div class="item-review-box">
+              <div class="item-review-after">
+                <p class="item-rating"><span>${hiddenScoreImage}</span>/5</p>
+                <p class="item-num"><span class="boldtxt">51件</span>の評価</p>
+              </div>
+            </div>
+          </div>
+          <div class="item-info placeholder">
+            <div class="item-review-box">
+              <div class="loader"></div>
+            </div>
+          </div>
+        </div>
+      </body>
+    </html>
+  `);
+  const result = renderedParser.extractRenderedScore(document, "B0BZH6RDDW");
+
+  assert.equal(result.ok, true);
+  assert.equal(result.score.suffix, "/5");
+  assert.deepEqual(
+    result.score.images.map((image) => image.alt),
+    ["hidden-score"]
+  );
 });
 
 test("extractRenderedScore uses the visible card when hidden comparison cards share the requested wrapper", () => {

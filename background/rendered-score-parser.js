@@ -128,6 +128,100 @@
     }
   }
 
+  function rearrangeObfuscatedPayload(encoded, sliceLength, offset) {
+    const length = encoded.length;
+    let tailLength = length - sliceLength;
+    let start = tailLength - offset;
+    if (start < 0) {
+      start = 0;
+    }
+    if (start > tailLength) {
+      start = tailLength;
+    }
+    let take = sliceLength;
+    if (take > length) {
+      take = length;
+    }
+
+    let middle = "";
+    let head = "";
+    let tail = "";
+    if (tailLength >= 0 && start <= tailLength) {
+      middle = encoded.substr(start, take);
+      head = encoded.substr(0, start);
+      tail = encoded.substr(start + take);
+    } else if (tailLength < 0 && length > 0) {
+      middle = encoded.substr(0, take);
+    }
+
+    return middle + head + tail;
+  }
+
+  function readAttribute(image, name) {
+    if (!image || typeof image.getAttribute !== "function" || !name) {
+      return null;
+    }
+
+    const direct = image.getAttribute(name);
+    if (direct != null) {
+      return direct;
+    }
+
+    if (!image.attributes) {
+      return null;
+    }
+
+    const wanted = name.toLowerCase();
+    for (let index = 0; index < image.attributes.length; index += 1) {
+      const attribute = image.attributes[index];
+      if (attribute && attribute.name && attribute.name.toLowerCase() === wanted) {
+        return attribute.value;
+      }
+    }
+
+    return null;
+  }
+
+  // Sakura Checker leaves a 1x1 spacer in src and stores the score image in a
+  // shuffled attribute. The page's own onload rearranges it; read that payload
+  // directly so the score is available even when that handler has not run.
+  function decodeObfuscatedScoreSrc(image) {
+    const onload = readAttribute(image, "onload");
+    if (!onload || !/_n\s*=/.test(onload)) {
+      return null;
+    }
+
+    const script = onload.replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) =>
+      String.fromCharCode(parseInt(hex, 16))
+    );
+    const payloadNameMatch =
+      script.match(/_s\s*=\s*this\[(['"])getAttribute\1\]\(\s*(['"])([^'"]+)\2\s*\)/) ||
+      script.match(/_s\s*=\s*this\.getAttribute\(\s*(['"])([^'"]+)\1\s*\)/);
+    const sizeMatch = script.match(/_n\s*=\s*(\d+)\s*;\s*var\s+_m\s*=\s*(\d+)/);
+    if (!payloadNameMatch || !sizeMatch) {
+      return null;
+    }
+
+    const encoded = readAttribute(image, payloadNameMatch[3]);
+    if (!encoded) {
+      return null;
+    }
+
+    const sliceLength = Number(sizeMatch[1]);
+    const offset = Number(sizeMatch[2]);
+    const rearranged =
+      sliceLength === 0 && offset === 0
+        ? encoded
+        : rearrangeObfuscatedPayload(encoded, sliceLength, offset);
+
+    try {
+      const decoded = atob(rearranged);
+      return /^data:image\//i.test(decoded) ? decoded : null;
+    } catch {
+      return null;
+    }
+  }
+
   function getImagePayload(context, image) {
     if (!image) {
       return null;
@@ -137,7 +231,8 @@
       typeof image.getAttribute === "function" ? image.getAttribute("src") : null;
     const src = resolveImageUrl(
       context,
-      attributeSrc !== null ? attributeSrc : image.src || ""
+      decodeObfuscatedScoreSrc(image) ||
+        (attributeSrc !== null ? attributeSrc : image.src || "")
     );
     if (!src) {
       return null;
@@ -459,8 +554,17 @@
             return Array.isArray(visibleItemInfos) ? visibleItemInfos : itemInfos;
           });
 
-        if (visibleWrapCandidates.length) {
+        const visibleHasScore = visibleWrapCandidates.some((itemInfo) =>
+          getRatingImages(context, itemInfo.querySelectorAll("p.item-rating")).length
+        );
+
+        // The product page hides the scored cards and leaves a visible loader.
+        // A loader with no rating image is not the score, so read the cards
+        // that already contain one.
+        if (visibleWrapCandidates.length && visibleHasScore) {
           scopedCandidates = visibleWrapCandidates;
+        } else if (visibleWrapCandidates.length && allowAmbiguousMatches) {
+          scopedCandidates = ambiguousWrapCandidates;
         } else if (singleCardWrapCandidates.length) {
           scopedCandidates = singleCardWrapCandidates;
         } else if (allowAmbiguousMatches && ambiguousWrapCandidates.length) {
