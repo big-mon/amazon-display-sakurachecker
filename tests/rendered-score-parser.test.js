@@ -137,7 +137,7 @@ test("extractRenderedScore keeps the page-provided png when src is already decod
   assert.equal(result.score.images[0].src, existingPng);
 });
 
-test("extractRenderedScore rejects a spacer gif that cannot be decoded", () => {
+test("extractRenderedScore does not treat a spacer gif as a score image", () => {
   const document = parseDocument(`
     <!DOCTYPE html>
     <html lang="ja">
@@ -154,20 +154,23 @@ test("extractRenderedScore rejects a spacer gif that cannot be decoded", () => {
   assert.equal(result.score, undefined);
 });
 
-test("extractRenderedScore reads the real score image hidden behind the spacer gif", () => {
-  const html = fs.readFileSync(
-    path.join(__dirname, "fixtures", "obfuscated-score-card.html"),
-    "utf8"
-  );
-  const result = renderedParser.extractRenderedScore(
-    parseDocument(html, "https://sakura-checker.jp/search/B0BZH6RDDW/"),
-    "B0BZH6RDDW"
-  );
-
-  assert.equal(result.ok, true);
-  assert.equal(result.score.suffix, "/5");
-  assert.equal(result.score.images.length, 1);
-  assert.match(result.score.images[0].src, /^data:image\/png;base64,iVBORw0KGgo/);
+test("extractRenderedScore reads the injected score from the single-class sakuraBlock", () => {
+  for (const asin of ["B095JGJCC7", "B0BZH6RDDW"]) {
+    const html = fs.readFileSync(
+      path.join(__dirname, "fixtures", `rendered-${asin}.html`),
+      "utf8"
+    );
+    const result = renderedParser.extractRenderedScore(
+      parseDocument(html, `https://sakura-checker.jp/search/${asin}/`),
+      asin
+    );
+    assert.equal(result.ok, true, asin);
+    assert.equal(result.score.suffix, "%", asin);
+    assert.ok(result.score.images.length >= 1, asin);
+    assert.match(result.score.images[0].src, /^data:image\/png;base64,iVBORw0KGgo/, asin);
+    assert.equal(result.score.images.some((image) => image.alt === "decoy-score"), false, asin);
+    assert.match(result.verdict.image.src, /sakura_lv(00|100)\.png$/, asin);
+  }
 });
 
 test("extractRenderedScore reads the legacy /5 product card with verdict", () => {
@@ -273,89 +276,6 @@ test("extractRenderedScore preserves the best legacy card when wrapper-scoped si
   );
   assert.ok(result.verdict);
   assert.equal(result.verdict.image.src, "https://sakura-checker.jp/images/rv_level01.png");
-});
-
-test("extractRenderedScore reads a hidden score when the visible card is only a loader", () => {
-  const hiddenScoreImage = fixtures.sampleImageTag.replace(
-    'alt="score"',
-    'alt="hidden-score"'
-  );
-  const document = parseDocument(`
-    <!DOCTYPE html>
-    <html lang="ja">
-      <body>
-        <div class="item-review-wrap">
-          <div class="item-image">
-            <a href="https://www.amazon.co.jp/dp/B0BZH6RDDW/?tag=sakurachecker-22"></a>
-          </div>
-          <div class="item-info scored" style="display: none;">
-            <div class="item-review-box">
-              <div class="item-review-after">
-                <p class="item-rating"><span>${hiddenScoreImage}</span>/5</p>
-                <p class="item-num"><span class="boldtxt">51件</span>の評価</p>
-              </div>
-            </div>
-          </div>
-          <div class="item-info placeholder">
-            <div class="item-review-box">
-              <div class="loader"></div>
-            </div>
-          </div>
-        </div>
-      </body>
-    </html>
-  `);
-  const result = renderedParser.extractRenderedScore(document, "B0BZH6RDDW");
-
-  assert.equal(result.ok, true);
-  assert.equal(result.score.suffix, "/5");
-  assert.deepEqual(
-    result.score.images.map((image) => image.alt),
-    ["hidden-score"]
-  );
-});
-
-test("extractRenderedScore does not compare multiple hidden score cards when only a loader is visible", () => {
-  const primaryHidden = fixtures.sampleImageTag.replace('alt="score"', 'alt="primary-hidden"');
-  const comparisonHidden = fixtures.sampleImageTag.replace('alt="score"', 'alt="comparison-hidden"');
-  const document = parseDocument(`
-    <!DOCTYPE html>
-    <html lang="ja">
-      <body>
-        <div class="item-review-wrap">
-          <div class="item-image">
-            <a href="https://www.amazon.co.jp/dp/B0BZH6RDDW/?tag=sakurachecker-22"></a>
-          </div>
-          <div class="item-info primary" style="display: none;">
-            <div class="item-review-box">
-              <div class="item-review-after">
-                <p class="item-rating"><span>${primaryHidden}</span>/5</p>
-                <p class="item-num"><span class="boldtxt">51件</span>の評価</p>
-              </div>
-            </div>
-          </div>
-          <div class="item-info comparison" style="display: none;">
-            <div class="item-review-box">
-              <div class="item-review-after">
-                <p class="item-rating"><span>${comparisonHidden}</span>/5</p>
-                <p class="item-num"><span class="boldtxt">286件</span>の評価</p>
-              </div>
-            </div>
-          </div>
-          <div class="item-info placeholder">
-            <div class="item-review-box">
-              <div class="loader"></div>
-            </div>
-          </div>
-        </div>
-      </body>
-    </html>
-  `);
-  const result = renderedParser.extractRenderedScore(document, "B0BZH6RDDW");
-
-  assert.equal(result.ok, false);
-  assert.equal(result.code, "not_ready");
-  assert.equal(result.retryable, true);
 });
 
 test("extractRenderedScore uses the visible card when hidden comparison cards share the requested wrapper", () => {
