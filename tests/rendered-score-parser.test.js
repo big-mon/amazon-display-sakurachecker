@@ -154,22 +154,51 @@ test("extractRenderedScore does not treat a spacer gif as a score image", () => 
   assert.equal(result.score, undefined);
 });
 
-test("extractRenderedScore reads the injected score from the single-class sakuraBlock", () => {
-  for (const asin of ["B095JGJCC7", "B0BZH6RDDW"]) {
+test("extractRenderedScore reads the visible /5 card instead of the sakura percent", () => {
+  const expected = {
+    B07TQ86781: {
+      lines: ["Amazonと", "同等のスコア"],
+      verdictImage: "https://sakura-checker.jp/images/rv_level01.png",
+      imageCount: 4,
+    },
+    B095JGJCC7: {
+      lines: ["Amazonと", "同等のスコア"],
+      verdictImage: "https://sakura-checker.jp/images/rv_level01.png",
+      imageCount: 5,
+    },
+    B0BZH6RDDW: {
+      lines: ["Amazonより", "かなり低いスコア"],
+      verdictImage: "https://sakura-checker.jp/images/rv_level04.png",
+      imageCount: 4,
+    },
+  };
+
+  for (const asin of Object.keys(expected)) {
     const html = fs.readFileSync(
       path.join(__dirname, "fixtures", `rendered-${asin}.html`),
       "utf8"
     );
-    const result = renderedParser.extractRenderedScore(
-      parseDocument(html, `https://sakura-checker.jp/search/${asin}/`),
+    const document = parseDocument(html, `https://sakura-checker.jp/search/${asin}/`);
+    const visibleCard = Array.from(document.querySelectorAll(".item-info")).find(
+      (card) => !card.classList.contains("decoy-card")
+    );
+    const visibleSrcs = Array.from(visibleCard.querySelectorAll("p.item-rating img"))
+      .map((image) => image.getAttribute("src"))
+      .filter(Boolean);
+    const result = renderedParser.extractRenderedScore(document, asin);
+
+    assert.equal(result.ok, true, asin);
+    assert.equal(result.score.suffix, "/5", asin);
+    assert.equal(result.score.images.length, expected[asin].imageCount, asin);
+    assert.deepEqual(
+      result.score.images.map((image) => image.src),
+      visibleSrcs,
       asin
     );
-    assert.equal(result.ok, true, asin);
-    assert.equal(result.score.suffix, "%", asin);
-    assert.ok(result.score.images.length >= 1, asin);
-    assert.match(result.score.images[0].src, /^data:image\/png;base64,iVBORw0KGgo/, asin);
-    assert.equal(result.score.images.some((image) => image.alt === "decoy-score"), false, asin);
-    assert.match(result.verdict.image.src, /sakura_lv(00|100)\.png$/, asin);
+    assert.equal(result.score.images.some((image) => image.alt === "decoy-digit"), false, asin);
+    assert.equal(result.score.images.some((image) => image.alt === "percent"), false, asin);
+    assert.deepEqual(result.verdict.lines, expected[asin].lines, asin);
+    assert.equal(result.verdict.image.src, expected[asin].verdictImage, asin);
   }
 });
 
