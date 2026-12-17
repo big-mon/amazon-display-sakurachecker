@@ -157,9 +157,24 @@
     };
   }
 
+  function isPlaceholderRatingImage(image) {
+    if (!image || typeof image.getAttribute !== "function") {
+      return false;
+    }
+
+    const src = image.getAttribute("src");
+    if (src == null || String(src).trim() === "") {
+      return true;
+    }
+
+    return isSpacerScoreSrc(src);
+  }
+
   function getRatingImages(context, ratingNodes) {
     const imageGroups = Array.from(ratingNodes, (ratingNode) => {
-      const images = Array.from(ratingNode.querySelectorAll("img"));
+      const images = Array.from(ratingNode.querySelectorAll("img")).filter(
+        (image) => !isPlaceholderRatingImage(image)
+      );
       if (!images.length) {
         return [];
       }
@@ -243,6 +258,35 @@
     return /(?:^|;)\s*display\s*:\s*none\s*(?:;|$)/i.test(styleText);
   }
 
+  function stylesheetHiddenClasses(context) {
+    if (context.hiddenClasses) {
+      return context.hiddenClasses;
+    }
+
+    const hiddenClasses = new Set();
+    const styles = context.root.querySelectorAll ? context.root.querySelectorAll("style") : [];
+    Array.from(styles).forEach((style) => {
+      const text = String(style.textContent || "");
+      const pattern = /(?:^|[},])\s*\.([A-Za-z0-9_-]+)\s*\{[^}]*display\s*:\s*none/g;
+      let match = pattern.exec(text);
+      while (match) {
+        hiddenClasses.add(match[1]);
+        match = pattern.exec(text);
+      }
+    });
+    context.hiddenClasses = hiddenClasses;
+    return hiddenClasses;
+  }
+
+  function isHiddenByStylesheetClass(context, node) {
+    if (!node || !node.classList) {
+      return false;
+    }
+
+    const hiddenClasses = stylesheetHiddenClasses(context);
+    return Array.from(node.classList).some((className) => hiddenClasses.has(className));
+  }
+
   function getVisibleChildItemInfos(context, reviewWrap) {
     const itemInfos = getDirectChildItemInfos(reviewWrap);
     if (!itemInfos.length) {
@@ -251,7 +295,7 @@
 
     let detectedHiddenItem = false;
     const visibleItemInfos = itemInfos.filter((itemInfo) => {
-      if (itemInfo.hidden || isHiddenByInlineStyle(itemInfo)) {
+      if (itemInfo.hidden || isHiddenByInlineStyle(itemInfo) || isHiddenByStylesheetClass(context, itemInfo)) {
         detectedHiddenItem = true;
         return false;
       }
@@ -618,18 +662,8 @@
     };
   }
 
-  function modernScoreScope(context) {
-    const blocks = Array.from(context.root.querySelectorAll(".sakuraBlock"));
-    return blocks.find((block) => block.classList && block.classList.length === 1) || null;
-  }
-
   function extractModernScore(context) {
-    const uniqueBlock = modernScoreScope(context);
-    const alertRoot = uniqueBlock
-      ? Array.from(uniqueBlock.querySelectorAll(".sakura-alert")).find(
-          (alert) => !/display\s*:\s*none/i.test(String(alert.getAttribute("style") || ""))
-        )
-      : context.root.querySelector(".sakura-alert");
+    const alertRoot = context.root.querySelector(".sakura-alert");
     const scoreRoot = alertRoot && alertRoot.querySelector(".sakura-num");
     if (!scoreRoot) {
       return null;
@@ -645,10 +679,9 @@
       return null;
     }
 
-    const scope = uniqueBlock || context.root;
-    const verdictImage = getImagePayload(context, scope.querySelector(".sakura-rating img"));
+    const verdictImage = getImagePayload(context, context.root.querySelector(".sakura-rating img"));
     const verdictLine = normalizeText(
-      (scope.querySelector(".sakura-msg") || {}).textContent || ""
+      (context.root.querySelector(".sakura-msg") || {}).textContent || ""
     );
 
     return {
@@ -786,6 +819,9 @@
     }
 
     const legacy = extractLegacyScore(context);
+    if (legacy && legacy.ok) {
+      return legacy;
+    }
 
     if (hasPendingVisibleRequestedLegacyCard(context)) {
       return createFailure(
@@ -798,10 +834,6 @@
     const modern = extractModernScore(context);
     if (modern) {
       return modern;
-    }
-
-    if (legacy && legacy.ok) {
-      return legacy;
     }
 
     const ambiguousLegacy = extractLegacyScore(context, { allowAmbiguousMatches: true });
