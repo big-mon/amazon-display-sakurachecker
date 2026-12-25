@@ -459,7 +459,8 @@ test("fetchRenderedScore can trigger a Sakura Checker product URL search after t
     assert.deepEqual(stub.executeDetails[0].files, ["background/rendered-score-parser.js"]);
     assert.deepEqual(stub.executeDetails[1].args, ["B0BJDY6D1W"]);
     assert.deepEqual(stub.executeDetails[2].args, ["https://www.amazon.co.jp/dp/B0BJDY6D1W"]);
-    assert.deepEqual(stub.executeDetails[3].args, ["B0BJDY6D1W"]);
+    assert.deepEqual(stub.executeDetails[3].files, ["background/rendered-score-parser.js"]);
+    assert.deepEqual(stub.executeDetails[4].args, ["B0BJDY6D1W"]);
     assert.deepEqual(stub.requestSubmitCalls, ["https://www.amazon.co.jp/dp/B0BJDY6D1W"]);
   } finally {
     stub.cleanup();
