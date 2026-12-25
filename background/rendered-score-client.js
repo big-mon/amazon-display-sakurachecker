@@ -492,6 +492,10 @@
 
       if (normalizedProductUrl && (!extractionResult || !extractionResult.ok)) {
         await submitUrlSearch(tab.id, normalizedProductUrl, effectiveLoadTimeoutMs);
+        await injectParserWithRetry(tab.id, {
+          timeoutMs: effectiveRenderTimeoutMs,
+          pollIntervalMs,
+        });
         extractionResult = await pollExtractedScore(tab.id, {
           asin,
           timeoutMs: effectiveRenderTimeoutMs,
