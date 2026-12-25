@@ -75,5 +75,5 @@ The command syncs the manifest version and writes `extension.zip` to the reposit
 ## Notes
 
 - The initial store registration must be done manually.
-- The workflow packages extension runtime files and `LICENSE`, excluding tests and debug pages.
+- [scripts/create-extension-zip.js](./scripts/create-extension-zip.js) packages `manifest.json`, `background.js`, `content.js`, `LICENSE`, `background/`, `content/`, `icons/`, and `shared/`, excluding tests, scripts, workflows, and documentation.
 - Store review itself is handled by Google after the submission is uploaded.

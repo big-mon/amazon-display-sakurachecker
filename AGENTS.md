@@ -12,6 +12,20 @@
 - Treat [package.json](./package.json) as the script/dependency source of truth and [manifest.json](./manifest.json) as the extension permission/runtime declaration.
 - Keep developer workflow and verification guidance in this file; keep `README.md` focused on product behavior, user-facing claims, and pointers to the authoritative development and release documents.
 
+## Repository layout
+
+This is a Chrome Manifest V3 extension with no bundler; scripts share globals in load order.
+
+- [manifest.json](./manifest.json): MV3 manifest declaring `storage` and `scripting` permissions, `https://sakura-checker.jp/*` host permission, service worker [background.js](./background.js), and `https://www.amazon.co.jp/*` content scripts.
+- Content scripts (loaded in `manifest.json` order on `window`): [shared/asin-utils.js](./shared/asin-utils.js) (`AsinUtils`) -> [content/asin-extractor.js](./content/asin-extractor.js) (`AsinExtractor`) -> [content/ui-display.js](./content/ui-display.js) (`UiDisplay`) -> [content/sakura-checker.js](./content/sakura-checker.js) (`SakuraChecker`) -> [content.js](./content.js).
+- Background service worker: [background.js](./background.js) loads [background/rendered-score-client.js](./background/rendered-score-client.js) (`RenderedScoreClient`) -> [background/api-client.js](./background/api-client.js) (`ApiClient`) via `importScripts`.
+- Tab-injected parser: [background/rendered-score-parser.js](./background/rendered-score-parser.js) (`RenderedScoreParser`) is not imported into the service worker; [background/rendered-score-client.js](./background/rendered-score-client.js) injects it into temporary サクラチェッカー tabs via `chrome.scripting.executeScript`.
+- Module and test loading: [shared/asin-utils.js](./shared/asin-utils.js) and `background/*.js` expose UMD exports for direct `require()` in Node tests; [background.js](./background.js), [content.js](./content.js), and `content/*.js` are executed in `node:vm` by [tests/background-flow.test.js](./tests/background-flow.test.js) and [tests/content-flow.test.js](./tests/content-flow.test.js).
+- `tests/`: deterministic tests are listed explicitly in [package.json](./package.json) `scripts.test` because `tests/` also holds live/opt-in files ([tests/integration.test.js](./tests/integration.test.js), [tests/browser-compare.test.js](./tests/browser-compare.test.js)). Adding a new deterministic test file requires adding it to `scripts.test`. Fixtures live in `tests/fixtures.js` and `tests/fixtures/rendered-*.html`; manual checks live in [tests/manual-browser-check.md](./tests/manual-browser-check.md).
+- `scripts/`: [create-extension-zip.js](./scripts/create-extension-zip.js) and [sync-version.js](./scripts/sync-version.js) handle packaging; [run-extension-e2e.js](./scripts/run-extension-e2e.js) and [run-browser-compare.js](./scripts/run-browser-compare.js) wrap browser checks; [upload-chrome-web-store.js](./scripts/upload-chrome-web-store.js) is invoked by CI deployment.
+- Packaging allowlist: [scripts/create-extension-zip.js](./scripts/create-extension-zip.js) bundles `manifest.json`, `background.js`, `content.js`, `LICENSE`, `background/`, `content/`, `icons/`, and `shared/`. Adding a new top-level runtime file or directory requires updating both [scripts/create-extension-zip.js](./scripts/create-extension-zip.js) and [tests/extension-zip.test.js](./tests/extension-zip.test.js).
+- Workflows: [.github/workflows/ci.yml](./.github/workflows/ci.yml) runs `npm ci` and `npm test` on PRs and pushes to `main` on Node 24; [.github/workflows/deploy.yml](./.github/workflows/deploy.yml) checks `package.json` version changes, runs `npm test` and `npm run zip`, and uploads via [scripts/upload-chrome-web-store.js](./scripts/upload-chrome-web-store.js).
+
 ## Runtime flow
 
 Amazon content scripts extract the product ASIN and render the panel, then message `background.js`. The service worker checks the TTL-controlled local cache and, on a miss, opens an inactive サクラチェッカー tab to inspect rendered results: Base64-ASIN `itemsearch`, detail page, and—only when required—the Amazon product-URL fallback. The temporary tab is closed after inspection.
@@ -23,6 +37,25 @@ Amazon content scripts extract the product ASIN and render the panel, then messa
 - Do not broaden `manifest.json` permissions or host access without explicit justification.
 - Keep deterministic gates free of live-site assumptions. `test:browser-compare` is opt-in investigation, never a required gate.
 - Avoid runtime changes for documentation, CI, packaging, or dependency-only tasks.
+
+## Commands
+
+`package.json` is the source of truth for npm scripts:
+
+| Command | Network | Purpose |
+| --- | --- | --- |
+| `npm ci` | Registry | Install dev dependencies from `package-lock.json` |
+| `npx playwright install chromium` | Download | Install Playwright Chromium before live or E2E checks |
+| `npm test` | Offline | Run all deterministic unit, flow, and ZIP packaging tests (CI gate) |
+| `npm run test:package` | Offline | Run ZIP packaging and version-sync tests ([tests/extension-zip.test.js](./tests/extension-zip.test.js)) |
+| `npm run test:live` | Live | Run serial Playwright smoke tests against サクラチェッカー ([tests/integration.test.js](./tests/integration.test.js)) |
+| `npm run test:e2e-extension` | Live | Load the extension in Playwright Chromium against Amazon.co.jp ([scripts/run-extension-e2e.js](./scripts/run-extension-e2e.js)); writes screenshots to `output/playwright/` |
+| `npm run test:browser-compare` | Live | Opt-in CDP pixel comparison ([scripts/run-browser-compare.js](./scripts/run-browser-compare.js)); never a required gate |
+| `npm run test:deploy` | Live | Run `npm test`, `npm run test:live`, and `npm run test:e2e-extension` |
+| `npm run sync-version` | Offline | Synchronize `manifest.json` `version` from `package.json` |
+| `npm run zip` | Offline | Run `sync-version` and write `extension.zip` to repository root |
+
+`npm run test:e2e-extension` supports `SAKURA_E2E_ASIN`, `SAKURA_E2E_URL`, `SAKURA_E2E_TIMEOUT_MS`, `SAKURA_E2E_EXPECT_SUFFIX`, and `PW_EXTENSION_HEADLESS=0`.
 
 ## Change verification
 
