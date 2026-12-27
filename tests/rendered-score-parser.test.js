@@ -2,21 +2,24 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { parseHTML } = require("linkedom");
+const { Window } = require("happy-dom");
 
 const fixtures = require("./fixtures.js");
 const renderedParser = require("../background/rendered-score-parser.js");
 
 function parseDocument(html, url = "https://sakura-checker.jp/search/B08N5WRWNW/") {
-  const { document, window } = parseHTML(html);
-  Object.defineProperty(document, "baseURI", {
-    configurable: true,
-    value: url,
+  const window = new Window({
+    url,
+    settings: {
+      disableJavaScriptEvaluation: true,
+      disableJavaScriptFileLoading: true,
+      disableCSSFileLoading: true,
+      disableIframePageLoading: true,
+    },
   });
-  if (window && window.history && typeof window.history.replaceState === "function") {
-    window.history.replaceState({}, "", url);
-  }
-  return document;
+  window.document.write(html);
+  window.document.close();
+  return window.document;
 }
 
 function parseLegacyImageCard(scoreSrc, verdictSrc = "/images/rv_level03.png") {
@@ -52,6 +55,8 @@ test("extractRenderedScore filters unsafe image URLs and normalizes supported Sa
     "javascript:alert(1)",
     "blob:https://sakura-checker.jp/image-id",
     "chrome-extension://unsafe/image.png",
+    "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+    "data:image/svg+xml,%3Csvg%3E",
     "data:text/html,%3Csvg%3E",
     "http://[invalid",
     "",

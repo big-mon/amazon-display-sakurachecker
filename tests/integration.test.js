@@ -11,10 +11,10 @@ const liveSmokeTestTimeoutMs =
   (retryDelaysMs.length + 1) * (renderTimeoutMs * 2) +
   retryDelaysMs.reduce((total, delayMs) => total + delayMs, 0) +
   10000;
-const parserScriptSource = fs.readFileSync(
-  path.join(__dirname, "..", "background", "rendered-score-parser.js"),
-  "utf8"
-);
+const { PARSER_SCRIPT_FILES } = require("../background/rendered-score-client.js");
+const parserScriptSource = PARSER_SCRIPT_FILES.map((relativeFile) =>
+  fs.readFileSync(path.join(__dirname, "..", relativeFile), "utf8")
+).join("\n;\n");
 
 function delay(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));

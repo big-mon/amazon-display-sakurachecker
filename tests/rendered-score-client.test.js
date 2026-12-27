@@ -230,7 +230,7 @@ test("fetchRenderedScore creates a temporary tab, polls, and closes it on succes
     assert.equal(stub.createCalls[0].active, false);
     assert.equal(stub.removeCalls.length, 1);
     assert.ok(stub.extractCalls >= 2);
-    assert.deepEqual(stub.executeDetails[0].files, ["background/rendered-score-parser.js"]);
+    assert.deepEqual(stub.executeDetails[0].files, [...renderedScoreClient.PARSER_SCRIPT_FILES]);
     assert.deepEqual(stub.executeDetails[1].args, ["B095JGJCC7"]);
   } finally {
     stub.cleanup();
@@ -400,7 +400,7 @@ test("fetchRenderedScore returns the detail score from the same tab before URL s
     assert.equal(result.ok, true);
     assert.equal(stub.createCalls.length, 1);
     assert.equal(stub.extractCalls, 1);
-    assert.deepEqual(stub.executeDetails[0].files, ["background/rendered-score-parser.js"]);
+    assert.deepEqual(stub.executeDetails[0].files, [...renderedScoreClient.PARSER_SCRIPT_FILES]);
     assert.deepEqual(stub.executeDetails[1].args, ["B0BJDY6D1W"]);
     assert.deepEqual(stub.requestSubmitCalls, []);
     assert.deepEqual(stub.submitCalls, []);
@@ -456,10 +456,10 @@ test("fetchRenderedScore can trigger a Sakura Checker product URL search after t
 
     assert.equal(result.ok, true);
     assert.equal(stub.extractCalls, 3);
-    assert.deepEqual(stub.executeDetails[0].files, ["background/rendered-score-parser.js"]);
+    assert.deepEqual(stub.executeDetails[0].files, [...renderedScoreClient.PARSER_SCRIPT_FILES]);
     assert.deepEqual(stub.executeDetails[1].args, ["B0BJDY6D1W"]);
     assert.deepEqual(stub.executeDetails[2].args, ["https://www.amazon.co.jp/dp/B0BJDY6D1W"]);
-    assert.deepEqual(stub.executeDetails[3].files, ["background/rendered-score-parser.js"]);
+    assert.deepEqual(stub.executeDetails[3].files, [...renderedScoreClient.PARSER_SCRIPT_FILES]);
     assert.deepEqual(stub.executeDetails[4].args, ["B0BJDY6D1W"]);
     assert.deepEqual(stub.requestSubmitCalls, ["https://www.amazon.co.jp/dp/B0BJDY6D1W"]);
   } finally {
@@ -580,5 +580,120 @@ test("fetchRenderedScore falls back to form.submit when requestSubmit is unavail
     assert.deepEqual(stub.submitCalls, ["https://www.amazon.co.jp/dp/B0BJDY6D1W"]);
   } finally {
     stub.cleanup();
+  }
+});
+
+test("fetchRenderedScore rejects non-Sakura source URLs before creating a tab", async () => {
+  const stub = installChromeStub({
+    scriptResponder() {
+      return { ok: true };
+    },
+  });
+
+  try {
+    await assert.rejects(
+      renderedScoreClient.fetchRenderedScore({
+        asin: "B095JGJCC7",
+        sourceUrl: "https://evil.example/search/B095JGJCC7/",
+        timeoutMs: 100,
+        pollIntervalMs: 1,
+      }),
+      /non-Sakura Checker URL/
+    );
+    assert.equal(stub.createCalls.length, 0);
+  } finally {
+    stub.cleanup();
+  }
+});
+
+test("fetchRenderedScore rejects non-Amazon product URLs before creating a tab", async () => {
+  const stub = installChromeStub({
+    scriptResponder() {
+      return { ok: true };
+    },
+  });
+
+  try {
+    await assert.rejects(
+      renderedScoreClient.fetchRenderedScore({
+        asin: "B095JGJCC7",
+        sourceUrl: "https://sakura-checker.jp/search/B095JGJCC7/",
+        urlSearchProductUrl: "https://evil.example/dp/B095JGJCC7",
+        timeoutMs: 100,
+        pollIntervalMs: 1,
+      }),
+      /non-Amazon product URL/
+    );
+    assert.equal(stub.createCalls.length, 0);
+  } finally {
+    stub.cleanup();
+  }
+});
+
+test("fetchRenderedScore fails fast when the temporary tab is closed during navigation", async () => {
+  const removedListeners = new Set();
+  const updatedListeners = new Set();
+  const removeCalls = [];
+
+  global.chrome = {
+    runtime: { lastError: null },
+    tabs: {
+      create(createProperties, callback) {
+        const tab = { id: 42, status: "loading", url: createProperties.url };
+        callback(tab);
+        setTimeout(() => {
+          for (const listener of removedListeners) {
+            listener(tab.id);
+          }
+        }, 5);
+      },
+      get(_tabId, callback) {
+        callback({ id: 42, status: "loading" });
+      },
+      remove(tabId, callback) {
+        removeCalls.push(tabId);
+        callback();
+      },
+      onUpdated: {
+        addListener(listener) {
+          updatedListeners.add(listener);
+        },
+        removeListener(listener) {
+          updatedListeners.delete(listener);
+        },
+      },
+      onRemoved: {
+        addListener(listener) {
+          removedListeners.add(listener);
+        },
+        removeListener(listener) {
+          removedListeners.delete(listener);
+        },
+      },
+    },
+    scripting: {
+      executeScript(_details, callback) {
+        callback([{ result: null }]);
+      },
+    },
+  };
+
+  try {
+    const startedAt = Date.now();
+    await assert.rejects(
+      renderedScoreClient.fetchRenderedScore({
+        asin: "B095JGJCC7",
+        sourceUrl: "https://sakura-checker.jp/search/B095JGJCC7/",
+        timeoutMs: 5000,
+        pollIntervalMs: 1,
+      }),
+      /tab was closed/
+    );
+    assert.ok(Date.now() - startedAt < 1000);
+    assert.deepEqual(removeCalls, [42]);
+    assert.equal(updatedListeners.size, 0);
+    assert.equal(removedListeners.size, 0);
+  } finally {
+    delete global.chrome;
   }
 });

@@ -1083,3 +1083,40 @@ test("SakuraChecker does not render or fetch on unsupported Prime Video pages", 
   assert.equal(sendMessageCalled, false);
   assert.equal(document.getElementById("sakura-checker-result"), null);
 });
+
+test("UiDisplay blocks unsafe source URLs and SVG/external images and sets no-referrer", () => {
+  const document = createPageDocument("https://www.amazon.co.jp/dp/B095JGJCC7");
+  const context = createExecutionContext({ document });
+  loadScript(context, "shared/asin-utils.js");
+  loadScript(context, "shared/sakura-contract.js");
+  loadScript(context, "content/ui-display.js");
+
+  context.window.UiDisplay.renderSuccess({
+    ok: true,
+    cached: false,
+    sourceUrl: "javascript:alert(1)",
+    score: {
+      kind: "visual-image",
+      suffix: "/5",
+      images: [
+        { src: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=", alt: "svg" },
+        { src: "https://evil.example/tracker.png", alt: "evil" },
+        { src: "data:image/png;base64,SAFE", alt: "safe" },
+      ],
+    },
+    verdict: {
+      kind: "visual-verdict",
+      image: { src: "https://evil.example/verdict.png", alt: "evil-verdict" },
+      lines: ["合格"],
+    },
+  });
+
+  const root = document.getElementById("sakura-checker-result");
+  const link = findFirst(root, (element) => element.tagName === "A");
+  const images = findImages(root);
+
+  assert.equal(link, null);
+  assert.equal(images.length, 1);
+  assert.equal(images[0].src, "data:image/png;base64,SAFE");
+  assert.equal(images[0].referrerPolicy, "no-referrer");
+});

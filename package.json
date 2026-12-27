@@ -1,9 +1,9 @@
 {
   "name": "amazon-display-sakurachecker",
-  "version": "2.3.4",
+  "version": "2.4.0",
   "description": "Amazon.co.jpの商品ページにサクラチェッカーの評価情報を表示するChrome拡張機能。",
   "scripts": {
-    "test": "node --test tests/asin-utils.test.js tests/rendered-score-parser.test.js tests/rendered-score-client.test.js tests/api-client.test.js tests/background-flow.test.js tests/content-flow.test.js tests/extension-zip.test.js",
+    "test": "node --test tests/asin-utils.test.js tests/sakura-contract.test.js tests/rendered-score-parser.test.js tests/rendered-score-client.test.js tests/api-client.test.js tests/background-flow.test.js tests/content-flow.test.js tests/extension-zip.test.js",
     "test:package": "node --test tests/extension-zip.test.js",
     "test:live": "node --test --test-concurrency=1 tests/integration.test.js",
     "test:e2e-extension": "node scripts/run-extension-e2e.js",
@@ -24,7 +24,7 @@
   },
   "devDependencies": {
     "fflate": "^0.8.4",
-    "linkedom": "^0.18.15",
+    "happy-dom": "^21.0.4",
     "playwright": "^1.66.0"
   }
 }

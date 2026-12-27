@@ -1393,7 +1393,7 @@ test("checkSakuraScore applies a global request interval between ASINs", async (
     randomImpl: () => 0,
   });
   await apiClient.checkSakuraScore({
-    asin: "B08SECOND00",
+    asin: "B08SECOND0",
     forceRefresh: true,
     fetchRenderedScoreImpl,
     waitImpl: async (milliseconds) => {
@@ -1404,4 +1404,90 @@ test("checkSakuraScore applies a global request interval between ASINs", async (
 
   assert.ok(waits.length >= 1);
   assert.ok(waits[0] >= 1900);
+});
+
+test("checkSakuraScore rejects invalid ASINs without invoking rendered fetch", async () => {
+  let fetchCalled = false;
+  const result = await apiClient.checkSakuraScore({
+    asin: "../evil",
+    forceRefresh: true,
+    fetchRenderedScoreImpl: async () => {
+      fetchCalled = true;
+      return { ok: true };
+    },
+  });
+
+  assert.equal(fetchCalled, false);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "invalid_asin");
+  assert.equal(result.sourceUrl, null);
+});
+
+test("checkSakuraScore rejects SVG data URIs in score images and strips them from verdicts", async () => {
+  const rejectedScore = await apiClient.checkSakuraScore({
+    asin: "B08N5WRWNW",
+    forceRefresh: true,
+    fetchRenderedScoreImpl: async () => ({
+      ok: true,
+      score: {
+        kind: "visual-image",
+        images: [{ src: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=", alt: "svg" }],
+        suffix: "/5",
+      },
+      verdict: null,
+    }),
+    waitImpl: async () => {},
+    randomImpl: () => 0,
+  });
+
+  assert.equal(rejectedScore.ok, false);
+  assert.equal(rejectedScore.code, "parse_error");
+
+  const sanitizedVerdict = await apiClient.checkSakuraScore({
+    asin: "B08N5WRWNW",
+    forceRefresh: true,
+    fetchRenderedScoreImpl: async () => ({
+      ok: true,
+      score: {
+        kind: "visual-image",
+        images: [{ src: "data:image/png;base64,AAAA", alt: "4" }],
+        suffix: "/5",
+      },
+      verdict: {
+        kind: "visual-verdict",
+        image: { src: "data:image/svg+xml,<svg/>", alt: "svg" },
+        lines: ["合格"],
+      },
+    }),
+    waitImpl: async () => {},
+    randomImpl: () => 0,
+  });
+
+  assert.equal(sanitizedVerdict.ok, true);
+  assert.equal("image" in sanitizedVerdict.verdict, false);
+});
+
+test("checkSakuraScore falls back to canonical Amazon URL when productUrl is untrusted", async () => {
+  const calls = [];
+  const result = await apiClient.checkSakuraScore({
+    asin: "B0BJDY6D1W",
+    productUrl: "https://evil.example/dp/B0BJDY6D1W",
+    forceRefresh: true,
+    fetchRenderedScoreImpl: async (options) => {
+      calls.push(options);
+      if (calls.length === 1) {
+        return { ok: false, code: "url_search_required", message: "URL search required" };
+      }
+      return {
+        ok: true,
+        score: { kind: "text", value: "4.10", suffix: "/5" },
+        verdict: null,
+      };
+    },
+    waitImpl: async () => {},
+    randomImpl: () => 0,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(calls[1].urlSearchProductUrl, "https://www.amazon.co.jp/dp/B0BJDY6D1W");
 });
