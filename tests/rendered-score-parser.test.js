@@ -969,6 +969,95 @@ test("extractRenderedScore structural fallback ignores hidden marker text and un
   const otherPercentResult = renderedParser.extractRenderedScore(otherPercentDoc, "B0TARGET42");
   assert.equal(otherPercentResult.ok, false);
   assert.equal(otherPercentResult.code, "parse_error");
+
+  const otherBeforeTargetPercentDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <main>
+          <section class="other-card">
+            <a href="/search/B0OTHER999/">他商品</a>
+            <p>サクラ度は<span><img src="data:image/png;base64,OTHER9" alt="other-9"><img src="data:image/png;base64,PER" alt="%"></span>です。</p>
+            <span class="verdict">危険な商品です！</span>
+            <p><img src="/images/sakura_lv04.png" alt="危険"></p>
+          </section>
+          <section class="target-card">
+            <a href="/search/B0TARGET42/">対象商品</a>
+            <p>サクラ度は<span><img src="data:image/png;base64,TARGET1" alt="target-1"><img src="data:image/png;base64,PER" alt="%"></span>です。</p>
+            <span class="verdict">安全な商品です！</span>
+            <p><img src="/images/sakura_lv00.png" alt="安全"></p>
+          </section>
+        </main>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0TARGET42/"
+  );
+  const otherBeforeTargetResult = renderedParser.extractRenderedScore(
+    otherBeforeTargetPercentDoc,
+    "B0TARGET42"
+  );
+  assert.equal(otherBeforeTargetResult.ok, true);
+  assert.equal(otherBeforeTargetResult.score.suffix, "%");
+  assert.deepEqual(
+    otherBeforeTargetResult.score.images.map((image) => image.alt),
+    ["target-1"]
+  );
+  assert.equal(
+    otherBeforeTargetResult.verdict.image.src,
+    "https://sakura-checker.jp/images/sakura_lv00.png"
+  );
+  assert.deepEqual(otherBeforeTargetResult.verdict.lines, ["安全な商品です！"]);
+
+  const otherPercentWithTargetLinkOnlyDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <main>
+          <section class="other-card">
+            <a href="/search/B0OTHER999/">他商品</a>
+            <p>サクラ度は<span><img src="data:image/png;base64,OTHER9" alt="other-9"><img src="data:image/png;base64,PER" alt="%"></span>です。</p>
+          </section>
+          <section class="target-card">
+            <a href="/search/B0TARGET42/">対象商品</a>
+            <p>まだ評価がありません</p>
+          </section>
+        </main>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0TARGET42/"
+  );
+  const otherPercentWithTargetLinkOnlyResult = renderedParser.extractRenderedScore(
+    otherPercentWithTargetLinkOnlyDoc,
+    "B0TARGET42"
+  );
+  assert.equal(otherPercentWithTargetLinkOnlyResult.ok, false);
+  assert.equal(otherPercentWithTargetLinkOnlyResult.code, "parse_error");
+
+  const otherFivePointWithTargetLinkOnlyDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <main>
+          <section class="other-card">
+            <a href="/search/B0OTHER999/">他商品</a>
+            <p><span>${img}${img}${img}</span>/5</p>
+            <p>100件の評価</p>
+          </section>
+          <section class="target-card">
+            <a href="/search/B0TARGET42/">対象商品</a>
+            <p>まだ評価がありません</p>
+          </section>
+        </main>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0TARGET42/"
+  );
+  const otherFivePointWithTargetLinkOnlyResult = renderedParser.extractRenderedScore(
+    otherFivePointWithTargetLinkOnlyDoc,
+    "B0TARGET42"
+  );
+  assert.equal(otherFivePointWithTargetLinkOnlyResult.ok, false);
+  assert.equal(otherFivePointWithTargetLinkOnlyResult.code, "parse_error");
 });
 
 test("extractRenderedScore structural percent fallback preserves nested digits with literal percent and rejects ambiguous flat images", () => {
