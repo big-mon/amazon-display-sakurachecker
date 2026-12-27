@@ -173,7 +173,9 @@
   function getRatingImages(context, ratingNodes) {
     const imageGroups = Array.from(ratingNodes, (ratingNode) => {
       const images = Array.from(ratingNode.querySelectorAll("img")).filter(
-        (image) => !isPlaceholderRatingImage(image)
+        (image) =>
+          !isPlaceholderRatingImage(image) &&
+          !isSubtreeHidden(context, image, ratingNode)
       );
       if (!images.length) {
         return [];
@@ -223,24 +225,63 @@
     );
   }
 
-  function getDirectChildItemInfos(reviewWrap) {
-    if (!reviewWrap || !reviewWrap.children) {
+  function getWrapItemInfos(reviewWrap) {
+    if (!reviewWrap || typeof reviewWrap.querySelectorAll !== "function") {
       return [];
     }
 
-    return Array.from(reviewWrap.children).filter(
-      (child) =>
-        child &&
-        typeof child.matches === "function" &&
-        child.matches(".item-info")
+    const cards = [];
+    const seen = new Set();
+
+    function isOwnedByReviewWrap(node) {
+      let current = node.parentElement || node.parentNode;
+      while (current && current !== reviewWrap) {
+        if (
+          typeof current.matches === "function" &&
+          (current.matches(".item-info") || current.matches(".item-review-wrap"))
+        ) {
+          return false;
+        }
+        current = current.parentElement || current.parentNode;
+      }
+
+      return current === reviewWrap;
+    }
+
+    Array.from(reviewWrap.querySelectorAll(".item-info")).forEach((itemInfo) => {
+      if (isOwnedByReviewWrap(itemInfo) && !seen.has(itemInfo)) {
+        seen.add(itemInfo);
+        cards.push(itemInfo);
+      }
+    });
+
+    Array.from(reviewWrap.querySelectorAll(".item-review-box")).forEach((reviewBox) => {
+      if (
+        cards.some((card) => card === reviewBox || card.contains(reviewBox)) ||
+        !isOwnedByReviewWrap(reviewBox)
+      ) {
+        return;
+      }
+
+      if (!seen.has(reviewBox)) {
+        seen.add(reviewBox);
+        cards.push(reviewBox);
+      }
+    });
+
+    return cards;
+  }
+
+  function getWindowForContext(context) {
+    return (
+      (context.root.defaultView || null) ||
+      (context.root.ownerDocument && context.root.ownerDocument.defaultView) ||
+      (typeof window !== "undefined" ? window : null)
     );
   }
 
   function getComputedStyleForNode(context, node) {
-    const view =
-      (context.root.defaultView || null) ||
-      (context.root.ownerDocument && context.root.ownerDocument.defaultView) ||
-      (typeof window !== "undefined" ? window : null);
+    const view = getWindowForContext(context);
 
     if (!view || typeof view.getComputedStyle !== "function") {
       return null;
@@ -253,9 +294,135 @@
     }
   }
 
+  function hasActiveLayout(context) {
+    if (typeof context.hasActiveLayout === "boolean") {
+      return context.hasActiveLayout;
+    }
+
+    const probe = context.root.body || context.root.documentElement;
+    if (!probe || typeof probe.getBoundingClientRect !== "function") {
+      context.hasActiveLayout = false;
+      return false;
+    }
+
+    try {
+      const rect = probe.getBoundingClientRect();
+      context.hasActiveLayout = Boolean(rect && (rect.width > 0 || rect.height > 0));
+    } catch {
+      context.hasActiveLayout = false;
+    }
+
+    return context.hasActiveLayout;
+  }
+
+  function parseClipPathInsetPercent(token) {
+    const trimmed = String(token || "").trim();
+    if (/^0+(?:\.0+)?(?:[a-z%]+)?$/i.test(trimmed)) {
+      return 0;
+    }
+
+    const percentMatch = trimmed.match(/^([0-9]+(?:\.[0-9]+)?)%$/);
+    if (!percentMatch) {
+      return Number.NaN;
+    }
+
+    return Number(percentMatch[1]);
+  }
+
+  function isEmptyClipPath(clipPathValue) {
+    const rawValue = String(clipPathValue || "");
+    const insetMatch = rawValue.match(/inset\(\s*([^)]+)\)/i);
+    if (!insetMatch) {
+      return false;
+    }
+
+    const beforeRound = insetMatch[1].split(/\bround\b/i)[0].trim();
+    if (!beforeRound) {
+      return false;
+    }
+
+    const tokens = beforeRound.split(/\s+/).filter(Boolean);
+    if (tokens.length < 1 || tokens.length > 4) {
+      return false;
+    }
+
+    const values = tokens.map(parseClipPathInsetPercent);
+    let top;
+    let right;
+    let bottom;
+    let left;
+
+    if (values.length === 1) {
+      [top] = values;
+      right = top;
+      bottom = top;
+      left = top;
+    } else if (values.length === 2) {
+      [top, right] = values;
+      bottom = top;
+      left = right;
+    } else if (values.length === 3) {
+      [top, right, bottom] = values;
+      left = right;
+    } else {
+      [top, right, bottom, left] = values;
+    }
+
+    const verticalEmpty = Number.isFinite(top) && Number.isFinite(bottom) && top + bottom >= 100;
+    const horizontalEmpty = Number.isFinite(left) && Number.isFinite(right) && left + right >= 100;
+    return verticalEmpty || horizontalEmpty;
+  }
+
+  function hasEmptyClipPathDeclaration(declarations) {
+    const styleText = String(declarations || "");
+    const pattern = /(?:^|;)\s*clip-path\s*:\s*([^;]+)/gi;
+    let match = pattern.exec(styleText);
+    while (match) {
+      const value = match[1].replace(/\s*!important\s*$/i, "");
+      if (isEmptyClipPath(value)) {
+        return true;
+      }
+      match = pattern.exec(styleText);
+    }
+
+    return false;
+  }
+
+  function isHiddenCssDeclaration(declarations) {
+    const styleText = String(declarations || "");
+    return (
+      /(?:^|;)\s*display\s*:\s*none(?:\s*!important)?\s*(?:;|$)/i.test(styleText) ||
+      /(?:^|;)\s*visibility\s*:\s*(?:hidden|collapse)(?:\s*!important)?\s*(?:;|$)/i.test(
+        styleText
+      ) ||
+      /(?:^|;)\s*opacity\s*:\s*0+(?:\.0+)?(?:\s*!important)?\s*(?:;|$)/i.test(styleText) ||
+      /(?:^|;)\s*content-visibility\s*:\s*hidden(?:\s*!important)?\s*(?:;|$)/i.test(styleText) ||
+      /(?:^|;)\s*clip\s*:\s*rect\(\s*0(?:px)?[\s,]+0(?:px)?[\s,]+0(?:px)?[\s,]+0(?:px)?\s*\)(?:\s*!important)?\s*(?:;|$)/i.test(
+        styleText
+      ) ||
+      hasEmptyClipPathDeclaration(styleText) ||
+      /(?:^|;)\s*transform\s*:\s*scale(?:3d|X|Y)?\(\s*0(?:\s*,|\s*\))/i.test(styleText)
+    );
+  }
+
+  function isClippingOverflow(style) {
+    return Boolean(
+      style &&
+        (style.overflow === "hidden" ||
+          style.overflow === "clip" ||
+          style.overflowX === "hidden" ||
+          style.overflowX === "clip" ||
+          style.overflowY === "hidden" ||
+          style.overflowY === "clip")
+    );
+  }
+
   function isHiddenByInlineStyle(node) {
-    const styleText = String(node.getAttribute("style") || "");
-    return /(?:^|;)\s*display\s*:\s*none\s*(?:;|$)/i.test(styleText);
+    if (!node || typeof node.getAttribute !== "function") {
+      return false;
+    }
+
+    return isHiddenCssDeclaration(node.getAttribute("style") || "");
   }
 
   function stylesheetHiddenClasses(context) {
@@ -266,12 +433,40 @@
     const hiddenClasses = new Set();
     const styles = context.root.querySelectorAll ? context.root.querySelectorAll("style") : [];
     Array.from(styles).forEach((style) => {
-      const text = String(style.textContent || "");
-      const pattern = /(?:^|[},])\s*\.([A-Za-z0-9_-]+)\s*\{[^}]*display\s*:\s*none/g;
-      let match = pattern.exec(text);
-      while (match) {
-        hiddenClasses.add(match[1]);
-        match = pattern.exec(text);
+      const text = String(style.textContent || "").replace(/\/\*[\s\S]*?\*\//g, "");
+      let depth = 0;
+      let tokenStart = 0;
+      let currentSelector = null;
+
+      for (let i = 0; i < text.length; i += 1) {
+        const ch = text[i];
+        if (ch === "{") {
+          if (depth === 0) {
+            const selectorText = text.slice(tokenStart, i).trim();
+            currentSelector = selectorText.startsWith("@") ? null : selectorText;
+            tokenStart = i + 1;
+          }
+          depth += 1;
+        } else if (ch === "}") {
+          depth = Math.max(0, depth - 1);
+          if (depth === 0) {
+            if (currentSelector) {
+              const declarations = text.slice(tokenStart, i);
+              if (isHiddenCssDeclaration(declarations)) {
+                currentSelector.split(",").forEach((selector) => {
+                  const classMatch = selector
+                    .trim()
+                    .match(/^(?:[a-zA-Z0-9_-]+)?\.([A-Za-z0-9_-]+)$/);
+                  if (classMatch) {
+                    hiddenClasses.add(classMatch[1]);
+                  }
+                });
+              }
+            }
+            currentSelector = null;
+            tokenStart = i + 1;
+          }
+        }
       }
     });
     context.hiddenClasses = hiddenClasses;
@@ -287,30 +482,117 @@
     return Array.from(node.classList).some((className) => hiddenClasses.has(className));
   }
 
-  function getVisibleChildItemInfos(context, reviewWrap) {
-    const itemInfos = getDirectChildItemInfos(reviewWrap);
+  function isRenderedBoxHidden(context, node, style, isSelf) {
+    if (!hasActiveLayout(context) || !style || style.display === "contents") {
+      return false;
+    }
+
+    if (isSelf && typeof node.checkVisibility === "function") {
+      try {
+        if (
+          node.checkVisibility({
+            checkOpacity: true,
+            checkVisibilityCSS: true,
+          }) === false
+        ) {
+          return true;
+        }
+      } catch {
+        // Ignore checkVisibility errors and continue with bounding-box checks.
+      }
+    }
+
+    if (typeof node.getBoundingClientRect !== "function") {
+      return false;
+    }
+
+    try {
+      const rect = node.getBoundingClientRect();
+      if (!rect) {
+        return false;
+      }
+
+      if (isSelf) {
+        if (rect.width <= 0 || rect.height <= 0) {
+          return true;
+        }
+
+        const view = getWindowForContext(context);
+        const scrollX = (view && Number(view.scrollX)) || 0;
+        const scrollY = (view && Number(view.scrollY)) || 0;
+        if (rect.right + scrollX <= 0 || rect.bottom + scrollY <= 0) {
+          return true;
+        }
+
+        if (rect.width <= 1 && rect.height <= 1 && isClippingOverflow(style)) {
+          return true;
+        }
+      } else if (
+        isClippingOverflow(style) &&
+        (rect.width <= 0 || rect.height <= 0 || (rect.width <= 1 && rect.height <= 1))
+      ) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+
+    return false;
+  }
+
+  function isNodeHidden(context, node, options = {}) {
+    if (!node || node.nodeType !== 1) {
+      return false;
+    }
+
+    if (node.hidden || isHiddenByInlineStyle(node)) {
+      return true;
+    }
+
+    const style = getComputedStyleForNode(context, node);
+    if (style) {
+      const opacity = style.opacity !== "" && style.opacity !== undefined ? Number(style.opacity) : 1;
+      if (
+        style.display === "none" ||
+        style.visibility === "hidden" ||
+        style.visibility === "collapse" ||
+        opacity === 0 ||
+        style.contentVisibility === "hidden" ||
+        style.clip === "rect(0px, 0px, 0px, 0px)" ||
+        isEmptyClipPath(style.clipPath)
+      ) {
+        return true;
+      }
+
+      return isRenderedBoxHidden(context, node, style, Boolean(options.isSelf));
+    }
+
+    return isHiddenByStylesheetClass(context, node);
+  }
+
+  function isSubtreeHidden(context, node, stopAt = null) {
+    let current = node;
+    let isSelf = true;
+    while (current && current !== stopAt && current !== context.root) {
+      if (isNodeHidden(context, current, { isSelf })) {
+        return true;
+      }
+      isSelf = false;
+      current = current.parentElement || current.parentNode;
+    }
+
+    return false;
+  }
+
+  function getVisibleWrapItemInfos(context, reviewWrap) {
+    const itemInfos = getWrapItemInfos(reviewWrap);
     if (!itemInfos.length) {
       return null;
     }
 
     let detectedHiddenItem = false;
     const visibleItemInfos = itemInfos.filter((itemInfo) => {
-      if (itemInfo.hidden || isHiddenByInlineStyle(itemInfo) || isHiddenByStylesheetClass(context, itemInfo)) {
-        detectedHiddenItem = true;
-        return false;
-      }
-
-      const style = getComputedStyleForNode(context, itemInfo);
-      if (!style) {
-        return true;
-      }
-
-      const isHidden =
-        style.display === "none" ||
-        style.visibility === "hidden" ||
-        style.visibility === "collapse" ||
-        style.opacity === "0";
-      if (isHidden) {
+      if (isSubtreeHidden(context, itemInfo)) {
         detectedHiddenItem = true;
         return false;
       }
@@ -343,12 +625,12 @@
         return false;
       }
 
-      const itemInfos = getDirectChildItemInfos(reviewWrap);
+      const itemInfos = getWrapItemInfos(reviewWrap);
       if (!itemInfos.some((itemInfo) => hasLegacyScoreSignals(context, itemInfo))) {
         return false;
       }
 
-      const visibleItemInfos = getVisibleChildItemInfos(context, reviewWrap);
+      const visibleItemInfos = getVisibleWrapItemInfos(context, reviewWrap);
       return Array.isArray(visibleItemInfos) && visibleItemInfos.length === 0;
     });
   }
@@ -478,7 +760,7 @@
     const candidates = Array.from(
       context.root.querySelectorAll(".item-review-wrap .item-info, .item-info")
     );
-    let scopedCandidates = candidates;
+    let scopedCandidates = candidates.filter((itemInfo) => !isSubtreeHidden(context, itemInfo));
 
     if (context.requestedAsin) {
       const matchingWraps = Array.from(context.root.querySelectorAll(".item-review-wrap")).filter(
@@ -486,8 +768,10 @@
       );
 
       const exactCandidates = matchingWraps.flatMap((reviewWrap) =>
-        getDirectChildItemInfos(reviewWrap).filter((itemInfo) =>
-          hasExactRequestedAsinMatch(context, itemInfo)
+        getWrapItemInfos(reviewWrap).filter(
+          (itemInfo) =>
+            !isSubtreeHidden(context, itemInfo) &&
+            hasExactRequestedAsinMatch(context, itemInfo)
         )
       );
 
@@ -495,19 +779,19 @@
         scopedCandidates = exactCandidates;
       } else {
         const ambiguousWrapCandidates = matchingWraps.flatMap((reviewWrap) =>
-          getDirectChildItemInfos(reviewWrap)
+          getWrapItemInfos(reviewWrap)
         );
         const visibleWrapCandidates = matchingWraps.flatMap((reviewWrap) =>
-          getVisibleChildItemInfos(context, reviewWrap) || []
+          getVisibleWrapItemInfos(context, reviewWrap) || []
         );
         const singleCardWrapCandidates = matchingWraps
           .flatMap((reviewWrap) => {
-            const itemInfos = getDirectChildItemInfos(reviewWrap);
+            const itemInfos = getWrapItemInfos(reviewWrap);
             if (itemInfos.length !== 1) {
               return [];
             }
 
-            const visibleItemInfos = getVisibleChildItemInfos(context, reviewWrap);
+            const visibleItemInfos = getVisibleWrapItemInfos(context, reviewWrap);
             return Array.isArray(visibleItemInfos) ? visibleItemInfos : itemInfos;
           });
 
@@ -663,58 +947,562 @@
   }
 
   function extractModernScore(context) {
-    const alertRoot = context.root.querySelector(".sakura-alert");
-    const scoreRoot = alertRoot && alertRoot.querySelector(".sakura-num");
-    if (!scoreRoot) {
-      return null;
-    }
-
-    const percentRoot = scoreRoot.querySelector(".sakura-num-per");
-    const scoreImages = Array.from(scoreRoot.querySelectorAll("img")).filter(
-      (image) => !percentRoot || !percentRoot.contains(image)
+    const alertRoots = Array.from(context.root.querySelectorAll(".sakura-alert")).filter(
+      (alertRoot) => !isSubtreeHidden(context, alertRoot)
     );
-    const images = scoreImages.map((image) => getImagePayload(context, image));
 
-    if (!scoreImages.length || !images.every(Boolean)) {
+    for (const alertRoot of alertRoots) {
+      const scoreRoot = alertRoot.querySelector(".sakura-num");
+      if (!scoreRoot) {
+        continue;
+      }
+
+      const percentRoot = scoreRoot.querySelector(".sakura-num-per");
+      const scoreImages = Array.from(scoreRoot.querySelectorAll("img")).filter(
+        (image) =>
+          (!percentRoot || !percentRoot.contains(image)) &&
+          !isPlaceholderRatingImage(image) &&
+          !isSubtreeHidden(context, image, scoreRoot)
+      );
+      if (!scoreImages.length) {
+        continue;
+      }
+
+      const images = scoreImages.map((image) => getImagePayload(context, image));
+      if (!images.every(Boolean)) {
+        return null;
+      }
+
+      const verdictScope =
+        (typeof alertRoot.closest === "function" && alertRoot.closest(".sakuraBlock")) ||
+        context.root;
+      const verdictImageNode = Array.from(
+        verdictScope.querySelectorAll(".sakura-rating img")
+      ).find((image) => !isSubtreeHidden(context, image, verdictScope));
+      const verdictMsgNode = Array.from(verdictScope.querySelectorAll(".sakura-msg")).find(
+        (node) => !isSubtreeHidden(context, node, verdictScope)
+      );
+      const verdictImage = getImagePayload(context, verdictImageNode);
+      const verdictLine = normalizeText((verdictMsgNode || {}).textContent || "");
+
+      return {
+        ok: true,
+        score: {
+          kind: "visual-image",
+          images,
+          suffix: "%",
+        },
+        verdict: createVerdict(verdictImage, verdictLine ? [verdictLine] : []),
+      };
+    }
+
+    return null;
+  }
+
+  function extractAsinsFromNode(node) {
+    const asins = new Set();
+    if (!node || typeof node.querySelectorAll !== "function") {
+      return asins;
+    }
+
+    const pattern = /(?:\/dp\/|\/gp\/product\/|\/search\/)([A-Z0-9]{10})(?:[/?#&]|$)/i;
+    Array.from(node.querySelectorAll("a[href]")).forEach((anchor) => {
+      const href = String(anchor.getAttribute("href") || anchor.href || "");
+      const match = href.match(pattern);
+      if (match) {
+        asins.add(match[1].toUpperCase());
+      }
+    });
+    return asins;
+  }
+
+  function getValidatedDataImages(context, container) {
+    const rawImages = Array.from(container.querySelectorAll("img")).filter(
+      (image) =>
+        !isPlaceholderRatingImage(image) &&
+        !isSubtreeHidden(context, image, container)
+    );
+    if (!rawImages.length) {
       return null;
     }
 
-    const verdictImage = getImagePayload(context, context.root.querySelector(".sakura-rating img"));
-    const verdictLine = normalizeText(
-      (context.root.querySelector(".sakura-msg") || {}).textContent || ""
+    const payloads = [];
+    for (const image of rawImages) {
+      const payload = getImagePayload(context, image);
+      if (!payload) {
+        return null;
+      }
+      if (/^data:image\//i.test(payload.src)) {
+        payloads.push({ image, payload });
+      }
+    }
+
+    return payloads;
+  }
+
+  function hasFivePointSlashText(text) {
+    return (
+      text.length > 0 &&
+      text.length <= 80 &&
+      /(?:^|[\s\d])\/\s*5(?:\s|$|※|点|[^\d/])/.test(text)
+    );
+  }
+
+  function findStructuralFivePointElements(context, container) {
+    if (!container || typeof container.querySelectorAll !== "function") {
+      return [];
+    }
+
+    const candidates = Array.from(
+      container.querySelectorAll("p, div, span, li, section, article")
+    ).filter((element) => {
+      if (isSubtreeHidden(context, element)) {
+        return false;
+      }
+
+      const text = normalizeText(textExcludingScripts(context, element));
+      if (!hasFivePointSlashText(text)) {
+        return false;
+      }
+
+      const dataImages = getValidatedDataImages(context, element);
+      return Boolean(dataImages && dataImages.length >= 1 && dataImages.length <= 6);
+    });
+
+    return candidates.filter(
+      (candidate) =>
+        !candidates.some((other) => other !== candidate && candidate.contains(other))
+    );
+  }
+
+  function findEnclosingCard(ratingElement, bodyRoot, allRatingElements) {
+    let card = ratingElement;
+    let current = ratingElement.parentElement || ratingElement.parentNode;
+    let depth = 0;
+
+    while (current && current !== bodyRoot && current.nodeType === 1 && depth < 4) {
+      const textLength = normalizeText(current.textContent || "").length;
+      const ratingCount = allRatingElements.filter((el) => current.contains(el)).length;
+      if (textLength > 600 || ratingCount > 1) {
+        break;
+      }
+
+      card = current;
+      current = current.parentElement || current.parentNode;
+      depth += 1;
+    }
+
+    return card;
+  }
+
+  function evaluateCandidateAsinScope(card, bodyRoot, siblingElements, requestedAsinUpper) {
+    if (!requestedAsinUpper) {
+      return { rejected: false, matchesRequestedAsin: false };
+    }
+
+    const cardAsins = extractAsinsFromNode(card);
+    if (cardAsins.size > 0) {
+      if (!cardAsins.has(requestedAsinUpper)) {
+        return { rejected: true, matchesRequestedAsin: false };
+      }
+
+      return { rejected: false, matchesRequestedAsin: true };
+    }
+
+    let wrapper = card.parentElement || card.parentNode;
+    let steps = 0;
+    while (wrapper && wrapper !== bodyRoot && wrapper.nodeType === 1 && steps < 4) {
+      const siblingCount = siblingElements.filter((el) => wrapper.contains(el)).length;
+      const wrapperAsins = extractAsinsFromNode(wrapper);
+      if (wrapperAsins.size > 0) {
+        if (!wrapperAsins.has(requestedAsinUpper)) {
+          return { rejected: true, matchesRequestedAsin: false };
+        }
+
+        if (siblingCount === 1 && wrapperAsins.size === 1) {
+          return { rejected: false, matchesRequestedAsin: true };
+        }
+
+        return { rejected: false, matchesRequestedAsin: false };
+      }
+
+      wrapper = wrapper.parentElement || wrapper.parentNode;
+      steps += 1;
+    }
+
+    return { rejected: false, matchesRequestedAsin: false };
+  }
+
+  function getVisibleVerdictLines(context, node) {
+    if (!node) {
+      return [];
+    }
+
+    const lines = [""];
+    function walk(current) {
+      if (!current) {
+        return;
+      }
+
+      if (current.nodeType === 3) {
+        lines[lines.length - 1] += current.textContent || "";
+        return;
+      }
+
+      const nodeName = String(current.nodeName || "").toLowerCase();
+      if (
+        current.nodeType === 8 ||
+        nodeName === "#comment" ||
+        nodeName === "script" ||
+        nodeName === "style" ||
+        nodeName === "noscript" ||
+        nodeName === "template"
+      ) {
+        return;
+      }
+
+      if (nodeName === "br") {
+        lines.push("");
+        return;
+      }
+
+      if (current.nodeType === 1 && isNodeHidden(context, current, { isSelf: false })) {
+        return;
+      }
+
+      if (current.childNodes && current.childNodes.length) {
+        Array.from(current.childNodes).forEach(walk);
+      }
+    }
+
+    walk(node);
+    return lines.map(normalizeText).filter(Boolean);
+  }
+
+  function extractStructuralVerdict(context, card, ratingElement, imagePattern, textPattern) {
+    const verdictImageNode = Array.from(card.querySelectorAll("img")).find((image) => {
+      if (ratingElement.contains(image) || isSubtreeHidden(context, image, card)) {
+        return false;
+      }
+
+      const payload = getImagePayload(context, image);
+      return Boolean(payload && imagePattern.test(payload.src));
+    });
+    const verdictImage = getImagePayload(context, verdictImageNode);
+
+    const searchScopes = [];
+    if (verdictImageNode) {
+      if (verdictImageNode.parentElement && card.contains(verdictImageNode.parentElement)) {
+        searchScopes.push(verdictImageNode.parentElement);
+      }
+      const grandParent =
+        verdictImageNode.parentElement && verdictImageNode.parentElement.parentElement;
+      if (grandParent && card.contains(grandParent)) {
+        searchScopes.push(grandParent);
+      }
+    }
+    searchScopes.push(card);
+
+    let verdictLines = [];
+    for (const scope of searchScopes) {
+      const textNode = Array.from(scope.querySelectorAll("p, span, div")).find((node) => {
+        if (
+          node === ratingElement ||
+          ratingElement.contains(node) ||
+          node.contains(ratingElement) ||
+          isSubtreeHidden(context, node, card)
+        ) {
+          return false;
+        }
+
+        const hasNestedMatchingChild = Array.from(node.querySelectorAll("p, span, div")).some(
+          (child) =>
+            !isSubtreeHidden(context, child, card) &&
+            textPattern.test(normalizeText(textExcludingScripts(context, child)))
+        );
+        if (hasNestedMatchingChild) {
+          return false;
+        }
+
+        const text = normalizeText(textExcludingScripts(context, node));
+        return text.length > 0 && text.length <= 50 && textPattern.test(text);
+      });
+
+      if (textNode) {
+        verdictLines = getVisibleVerdictLines(context, textNode);
+        break;
+      }
+    }
+
+    return createVerdict(verdictImage, verdictLines);
+  }
+
+  function extractStructuralFivePointScore(context, options = {}) {
+    const requireAsinMatch = Boolean(options.requireAsinMatch);
+    const bodyRoot = context.root.body || context.root;
+    const ratingElements = findStructuralFivePointElements(context, bodyRoot);
+    if (!ratingElements.length) {
+      return null;
+    }
+
+    const requestedAsinUpper = context.requestedAsin
+      ? String(context.requestedAsin).toUpperCase()
+      : null;
+
+    const scoredCandidates = ratingElements
+      .map((ratingElement) => {
+        const dataImages = getValidatedDataImages(context, ratingElement);
+        if (!dataImages || !dataImages.length) {
+          return null;
+        }
+
+        const card = findEnclosingCard(ratingElement, bodyRoot, ratingElements);
+        const asinScope = evaluateCandidateAsinScope(
+          card,
+          bodyRoot,
+          ratingElements,
+          requestedAsinUpper
+        );
+        if (asinScope.rejected) {
+          return null;
+        }
+
+        const { matchesRequestedAsin } = asinScope;
+        if (requireAsinMatch && requestedAsinUpper && !matchesRequestedAsin) {
+          return null;
+        }
+
+        const verdict = extractStructuralVerdict(
+          context,
+          card,
+          ratingElement,
+          /\/images\/rv_level\d+/i,
+          /Amazon(?:より|と)|スコア|評価件数不足|分析不可/
+        );
+        const cardText = normalizeText(textExcludingScripts(context, card));
+        const hasContextSignal = Boolean(
+          verdict ||
+            /サクラチェッカー|件の評価|ランキング|スコア/.test(cardText) ||
+            matchesRequestedAsin ||
+            dataImages.length >= 3
+        );
+        if (!hasContextSignal) {
+          return null;
+        }
+
+        let score = dataImages.length * 10;
+        if (matchesRequestedAsin) {
+          score += 200;
+        }
+        if (verdict && verdict.image) {
+          score += 100;
+        }
+        if (verdict && verdict.lines && verdict.lines.length) {
+          score += 50;
+        }
+        if (/件の評価/.test(cardText)) {
+          score += 30;
+        }
+        if (/サクラチェッカー/.test(cardText)) {
+          score += 20;
+        }
+
+        return {
+          score,
+          scorePayload: {
+            kind: "visual-image",
+            images: dataImages.map((entry) => entry.payload),
+            suffix: "/5",
+          },
+          verdict,
+        };
+      })
+      .filter(Boolean);
+
+    if (!scoredCandidates.length) {
+      return null;
+    }
+
+    const best = scoredCandidates.reduce((currentBest, candidate) =>
+      candidate.score > currentBest.score ? candidate : currentBest
     );
 
     return {
       ok: true,
-      score: {
-        kind: "visual-image",
-        images,
-        suffix: "%",
-      },
-      verdict: createVerdict(verdictImage, verdictLine ? [verdictLine] : []),
+      score: best.scorePayload,
+      verdict: best.verdict,
     };
   }
 
-  function textExcludingScripts(node) {
+  function isPercentMarkerImage(image) {
+    if (!image || typeof image.getAttribute !== "function") {
+      return false;
+    }
+
+    const alt = normalizeText(image.getAttribute("alt") || image.alt || "");
+    if (/^(?:%|％|percent(?:[-_\s]*sign)?)$/i.test(alt) || /[%％]/.test(alt)) {
+      return true;
+    }
+
+    const parent = image.parentElement || image.parentNode;
+    if (parent && parent.nodeType === 1) {
+      const parentClass = String(parent.getAttribute("class") || "");
+      if (/(?:^|[\s_-])(?:per|percent)(?:$|[\s_-])/i.test(parentClass)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  function extractStructuralPercentScore(context) {
+    const bodyRoot = context.root.body || context.root;
+    if (!bodyRoot || typeof bodyRoot.querySelectorAll !== "function") {
+      return null;
+    }
+
+    const requestedAsinUpper = context.requestedAsin
+      ? String(context.requestedAsin).toUpperCase()
+      : null;
+
+    const alertCandidates = Array.from(
+      bodyRoot.querySelectorAll("p, div, span, section")
+    ).filter((element) => {
+      if (isSubtreeHidden(context, element)) {
+        return false;
+      }
+
+      const text = normalizeText(textExcludingScripts(context, element));
+      if (!text.includes("サクラ度は") || text.length > 80) {
+        return false;
+      }
+
+      const dataImages = getValidatedDataImages(context, element);
+      return Boolean(dataImages && dataImages.length >= 1 && dataImages.length <= 4);
+    });
+
+    const leafAlerts = alertCandidates.filter(
+      (candidate) =>
+        !alertCandidates.some((other) => other !== candidate && candidate.contains(other))
+    );
+
+    for (const alertElement of leafAlerts) {
+      const dataImages = getValidatedDataImages(context, alertElement);
+      if (!dataImages || !dataImages.length) {
+        continue;
+      }
+
+      const visibleAlertText = normalizeText(textExcludingScripts(context, alertElement));
+      const hasLiteralPercent = /[%％]/.test(visibleAlertText);
+      const percentRoot = alertElement.querySelector(".sakura-num-per");
+      let excludedPercentImage = false;
+      const scoreEntries = dataImages.filter(({ image }) => {
+        if ((percentRoot && percentRoot.contains(image)) || isPercentMarkerImage(image)) {
+          excludedPercentImage = true;
+          return false;
+        }
+
+        return true;
+      });
+
+      if (!scoreEntries.length || (!hasLiteralPercent && !excludedPercentImage)) {
+        continue;
+      }
+
+      let scope = alertElement;
+      let current = alertElement.parentElement || alertElement.parentNode;
+      let depth = 0;
+      while (current && current !== bodyRoot && current.nodeType === 1 && depth < 3) {
+        if (normalizeText(current.textContent || "").length > 400) {
+          break;
+        }
+        scope = current;
+        current = current.parentElement || current.parentNode;
+        depth += 1;
+      }
+
+      const asinScope = evaluateCandidateAsinScope(
+        scope,
+        bodyRoot,
+        leafAlerts,
+        requestedAsinUpper
+      );
+      if (asinScope.rejected) {
+        continue;
+      }
+
+      const verdict = extractStructuralVerdict(
+        context,
+        scope,
+        alertElement,
+        /\/images\/sakura_lv\d+/i,
+        /安全な商品|危険|注意|サクラ|合格|不合格/
+      );
+
+      return {
+        ok: true,
+        score: {
+          kind: "visual-image",
+          images: scoreEntries.map((entry) => entry.payload),
+          suffix: "%",
+        },
+        verdict,
+      };
+    }
+
+    return null;
+  }
+
+  function extractStructuralScore(context) {
+    return (
+      extractStructuralFivePointScore(context) ||
+      extractStructuralPercentScore(context)
+    );
+  }
+
+  function textExcludingScripts(context, node) {
     if (!node) {
       return "";
     }
 
+    if (node.nodeType === 3) {
+      return node.textContent || "";
+    }
+
     const nodeName = String(node.nodeName || "").toLowerCase();
-    if (nodeName === "script" || nodeName === "style") {
+    if (
+      node.nodeType === 8 ||
+      nodeName === "#comment" ||
+      nodeName === "script" ||
+      nodeName === "style" ||
+      nodeName === "noscript" ||
+      nodeName === "template"
+    ) {
+      return "";
+    }
+
+    if (node.nodeType === 1 && isNodeHidden(context, node, { isSelf: false })) {
       return "";
     }
 
     if (!node.childNodes || node.childNodes.length === 0) {
-      return node.textContent || "";
+      return "";
     }
 
     return Array.from(node.childNodes)
-      .map((child) => textExcludingScripts(child))
+      .map((child) => textExcludingScripts(context, child))
       .join(" ");
   }
 
-  function detectBlockedPage(context) {
+  function hasSakuraPageShell(context) {
+    return Boolean(
+      context.root.querySelector(
+        '.item-review-wrap, .sakuraBlock, #searchForm, [name="searchitem"]'
+      )
+    );
+  }
+
+  function detectBlockedPathname(context) {
     const pathname = currentPathname(context);
     if (/\/error\/(?:accessdenied|forbidden|blocked|captcha)\//i.test(pathname)) {
       return createFailure(
@@ -724,18 +1512,26 @@
       );
     }
 
+    return null;
+  }
+
+  function detectBlockedPageBody(context) {
     const pageText = normalizeText(
-      textExcludingScripts(context.root.body || context.root)
+      textExcludingScripts(context, context.root.body || context.root)
     );
-    if (pageText.includes("The request is blocked.")) {
-      return createFailure(
-        "blocked",
-        "Sakura Checker temporarily blocked the request.",
-        false
-      );
+    if (!pageText.includes("The request is blocked.")) {
+      return null;
     }
 
-    return null;
+    if (hasSakuraPageShell(context) && pageText.length > 500) {
+      return null;
+    }
+
+    return createFailure(
+      "blocked",
+      "Sakura Checker temporarily blocked the request.",
+      false
+    );
   }
 
   function detectMissingProduct(context) {
@@ -798,9 +1594,9 @@
       );
     }
 
-    const blocked = detectBlockedPage(context);
-    if (blocked) {
-      return blocked;
+    const blockedPathname = detectBlockedPathname(context);
+    if (blockedPathname) {
+      return blockedPathname;
     }
 
     const missingProduct = detectMissingProduct(context);
@@ -824,6 +1620,18 @@
     }
 
     if (hasPendingVisibleRequestedLegacyCard(context)) {
+      const structuralFivePoint = extractStructuralFivePointScore(context, {
+        requireAsinMatch: true,
+      });
+      if (structuralFivePoint) {
+        return structuralFivePoint;
+      }
+
+      const blockedBody = detectBlockedPageBody(context);
+      if (blockedBody) {
+        return blockedBody;
+      }
+
       return createFailure(
         "not_ready",
         "Rendered Sakura Checker product score card is not visible yet.",
@@ -837,12 +1645,36 @@
     }
 
     const ambiguousLegacy = extractLegacyScore(context, { allowAmbiguousMatches: true });
-    if (ambiguousLegacy) {
+    if (ambiguousLegacy && ambiguousLegacy.ok) {
       return ambiguousLegacy;
     }
 
     if (legacy && legacy.ok === false) {
+      const blockedBody = detectBlockedPageBody(context);
+      if (blockedBody) {
+        return blockedBody;
+      }
+
       return legacy;
+    }
+
+    if (ambiguousLegacy) {
+      const blockedBody = detectBlockedPageBody(context);
+      if (blockedBody) {
+        return blockedBody;
+      }
+
+      return ambiguousLegacy;
+    }
+
+    const structural = extractStructuralScore(context);
+    if (structural) {
+      return structural;
+    }
+
+    const blockedBody = detectBlockedPageBody(context);
+    if (blockedBody) {
+      return blockedBody;
     }
 
     return buildFallbackResult(context);
