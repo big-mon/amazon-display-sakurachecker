@@ -1075,15 +1075,21 @@
     );
   }
 
-  function findEnclosingCard(ratingElement, bodyRoot, allRatingElements) {
-    let card = ratingElement;
-    let current = ratingElement.parentElement || ratingElement.parentNode;
+  function findEnclosingCard(
+    element,
+    bodyRoot,
+    siblingElements,
+    { maxTextLength = 600, maxDepth = 4 } = {}
+  ) {
+    let card = element;
+    let current = element.parentElement || element.parentNode;
     let depth = 0;
 
-    while (current && current !== bodyRoot && current.nodeType === 1 && depth < 4) {
+    while (current && current !== bodyRoot && current.nodeType === 1 && depth < maxDepth) {
       const textLength = normalizeText(current.textContent || "").length;
-      const ratingCount = allRatingElements.filter((el) => current.contains(el)).length;
-      if (textLength > 600 || ratingCount > 1) {
+      const siblingCount = siblingElements.filter((el) => current.contains(el)).length;
+      const currentAsins = extractAsinsFromNode(current);
+      if (textLength > maxTextLength || siblingCount > 1 || currentAsins.size > 1) {
         break;
       }
 
@@ -1106,7 +1112,7 @@
         return { rejected: true, matchesRequestedAsin: false };
       }
 
-      return { rejected: false, matchesRequestedAsin: true };
+      return { rejected: false, matchesRequestedAsin: cardAsins.size === 1 };
     }
 
     let wrapper = card.parentElement || card.parentNode;
@@ -1386,6 +1392,8 @@
         !alertCandidates.some((other) => other !== candidate && candidate.contains(other))
     );
 
+    const scoredCandidates = [];
+
     for (const alertElement of leafAlerts) {
       const dataImages = getValidatedDataImages(context, alertElement);
       if (!dataImages || !dataImages.length) {
@@ -1409,17 +1417,10 @@
         continue;
       }
 
-      let scope = alertElement;
-      let current = alertElement.parentElement || alertElement.parentNode;
-      let depth = 0;
-      while (current && current !== bodyRoot && current.nodeType === 1 && depth < 3) {
-        if (normalizeText(current.textContent || "").length > 400) {
-          break;
-        }
-        scope = current;
-        current = current.parentElement || current.parentNode;
-        depth += 1;
-      }
+      const scope = findEnclosingCard(alertElement, bodyRoot, leafAlerts, {
+        maxTextLength: 400,
+        maxDepth: 3,
+      });
 
       const asinScope = evaluateCandidateAsinScope(
         scope,
@@ -1439,18 +1440,41 @@
         /安全な商品|危険|注意|サクラ|合格|不合格/
       );
 
-      return {
-        ok: true,
-        score: {
+      let score = scoreEntries.length * 10;
+      if (asinScope.matchesRequestedAsin) {
+        score += 200;
+      }
+      if (verdict && verdict.image) {
+        score += 100;
+      }
+      if (verdict && verdict.lines && verdict.lines.length) {
+        score += 50;
+      }
+
+      scoredCandidates.push({
+        score,
+        scorePayload: {
           kind: "visual-image",
           images: scoreEntries.map((entry) => entry.payload),
           suffix: "%",
         },
         verdict,
-      };
+      });
     }
 
-    return null;
+    if (!scoredCandidates.length) {
+      return null;
+    }
+
+    const best = scoredCandidates.reduce((currentBest, candidate) =>
+      candidate.score > currentBest.score ? candidate : currentBest
+    );
+
+    return {
+      ok: true,
+      score: best.scorePayload,
+      verdict: best.verdict,
+    };
   }
 
   function extractStructuralScore(context) {
