@@ -772,7 +772,24 @@ test("extractRenderedScore selects the visible sakuraBlock and alert among hidde
   assert.deepEqual(result.verdict.lines, ["安全な商品です！"]);
 });
 
-test("extractRenderedScore ignores blocked markers in HTML comments and hidden elements", () => {
+test("extractRenderedScore ignores blocked markers in HTML comments and hidden elements without a score card", () => {
+  const noShellDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <!-- The request is blocked. -->
+        <div style="display:none">The request is blocked.</div>
+        <noscript>The request is blocked.</noscript>
+        <p>Unrelated content without a score.</p>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B095JGJCC7/"
+  );
+  const noShellResult = renderedParser.extractRenderedScore(noShellDoc, "B095JGJCC7");
+
+  assert.equal(noShellResult.ok, false);
+  assert.equal(noShellResult.code, "parse_error");
+
   const html = fixtures.realisticPageHtml.replace(
     "<body>",
     `<body>
@@ -786,6 +803,235 @@ test("extractRenderedScore ignores blocked markers in HTML comments and hidden e
   assert.equal(result.ok, true);
   assert.equal(result.score.suffix, "/5");
   assert.equal(result.score.images.length, 2);
+});
+
+test("extractRenderedScore reports blocked before returning not_ready on short blocked pages with hidden cards", () => {
+  const document = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <p>The request is blocked.</p>
+        <div class="item-review-wrap">
+          <div class="item-image">
+            <a href="https://www.amazon.co.jp/dp/B0TARGET42/"></a>
+          </div>
+          <div class="item-info" style="display:none">
+            <div class="item-review-level">
+              <p class="item-rv-score">Amazonと同等のスコア</p>
+            </div>
+          </div>
+        </div>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0TARGET42/"
+  );
+
+  const result = renderedParser.extractRenderedScore(document, "B0TARGET42");
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "blocked");
+  assert.equal(result.retryable, false);
+});
+
+test("extractRenderedScore does not treat partial clip-path inset as hidden", () => {
+  const partialImg = fixtures.sampleImageTag.replace('alt="score"', 'alt="partial-visible"');
+  const fullClippedImg = fixtures.sampleImageTag.replace('alt="score"', 'alt="fully-clipped"');
+
+  const inlineDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <div class="item-review-wrap">
+          <div class="item-image">
+            <a href="https://www.amazon.co.jp/dp/B0CLIP0001/"></a>
+          </div>
+          <div class="item-info" style="clip-path: inset(50% 0);">
+            <p class="item-rating"><span>${fullClippedImg}</span>/5</p>
+          </div>
+          <div class="item-info" style="clip-path: inset(50% 0 0 0);">
+            <p class="item-rating"><span>${partialImg}</span>/5</p>
+          </div>
+        </div>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0CLIP0001/"
+  );
+
+  const inlineResult = renderedParser.extractRenderedScore(inlineDoc, "B0CLIP0001");
+  assert.equal(inlineResult.ok, true);
+  assert.deepEqual(
+    inlineResult.score.images.map((image) => image.alt),
+    ["partial-visible"]
+  );
+
+  const computedDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <div class="item-review-wrap">
+          <div class="item-image">
+            <a href="https://www.amazon.co.jp/dp/B0CLIP0002/"></a>
+          </div>
+          <div class="item-info full-clip">
+            <p class="item-rating"><span>${fullClippedImg}</span>/5</p>
+          </div>
+          <div class="item-info half-clip">
+            <p class="item-rating"><span>${partialImg}</span>/5</p>
+          </div>
+        </div>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0CLIP0002/"
+  );
+
+  Object.defineProperty(computedDoc, "defaultView", {
+    configurable: true,
+    value: {
+      getComputedStyle(node) {
+        if (node.classList && node.classList.contains("full-clip")) {
+          return { display: "block", visibility: "visible", opacity: "1", clipPath: "inset(60% 0 40% 0)" };
+        }
+        if (node.classList && node.classList.contains("half-clip")) {
+          return { display: "block", visibility: "visible", opacity: "1", clipPath: "inset(50% 0 0 0)" };
+        }
+        return { display: "block", visibility: "visible", opacity: "1", clipPath: "none" };
+      },
+    },
+  });
+
+  const computedResult = renderedParser.extractRenderedScore(computedDoc, "B0CLIP0002");
+  assert.equal(computedResult.ok, true);
+  assert.deepEqual(
+    computedResult.score.images.map((image) => image.alt),
+    ["partial-visible"]
+  );
+});
+
+test("extractRenderedScore structural fallback ignores hidden marker text and unverified other-ASIN sections", () => {
+  const img = fixtures.sampleImageTag;
+
+  const hiddenSlashDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <p>${img}${img}${img}<span hidden>/5</span></p>
+        <p><span style="display:none">サクラ度は</span>${img}${img}<span class="per-box"><img src="data:image/png;base64,PER" alt="%"></span></p>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0TARGET42/"
+  );
+  const hiddenSlashResult = renderedParser.extractRenderedScore(hiddenSlashDoc, "B0TARGET42");
+  assert.equal(hiddenSlashResult.ok, false);
+  assert.equal(hiddenSlashResult.code, "parse_error");
+
+  const pendingWithOtherMultiCardDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <div class="item-review-wrap">
+          <div class="item-image">
+            <a href="https://www.amazon.co.jp/dp/B0TARGET42/"></a>
+          </div>
+          <div class="item-info" style="display:none">
+            <div class="item-review-level">
+              <p class="item-rv-score">Amazonと同等のスコア</p>
+            </div>
+          </div>
+        </div>
+        <section class="other-multi">
+          <a href="/search/B0OTHER999/">他商品</a>
+          <p>${img}${img}${img}/5</p>
+          <p>${img}${img}${img}/5</p>
+        </section>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0TARGET42/"
+  );
+  const pendingResult = renderedParser.extractRenderedScore(
+    pendingWithOtherMultiCardDoc,
+    "B0TARGET42"
+  );
+  assert.equal(pendingResult.ok, false);
+  assert.equal(pendingResult.code, "not_ready");
+  assert.equal(pendingResult.retryable, true);
+
+  const otherPercentDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <section class="renamed-other-percent">
+          <a href="/search/B0OTHER999/">他商品</a>
+          <p>サクラ度は<span>${img}${img}<img src="data:image/png;base64,PER" alt="%"></span>です。</p>
+        </section>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0TARGET42/"
+  );
+  const otherPercentResult = renderedParser.extractRenderedScore(otherPercentDoc, "B0TARGET42");
+  assert.equal(otherPercentResult.ok, false);
+  assert.equal(otherPercentResult.code, "parse_error");
+});
+
+test("extractRenderedScore structural percent fallback preserves nested digits with literal percent and rejects ambiguous flat images", () => {
+  const digit9 = '<img src="data:image/png;base64,D9" alt="digit-9">';
+  const digit0 = '<img src="data:image/png;base64,D0" alt="digit-0">';
+  const percentImg = '<img src="data:image/png;base64,PER" alt="%">';
+  const unmarkedImg = '<img src="data:image/png;base64,UNK" alt="">';
+
+  const nestedWithLiteralPercentDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <section class="renamed-summary">
+          <p>サクラ度は<span>${digit9}<span>${digit0}</span></span>%</p>
+        </section>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0PERLIT01/"
+  );
+  const nestedResult = renderedParser.extractRenderedScore(
+    nestedWithLiteralPercentDoc,
+    "B0PERLIT01"
+  );
+  assert.equal(nestedResult.ok, true);
+  assert.equal(nestedResult.score.suffix, "%");
+  assert.deepEqual(
+    nestedResult.score.images.map((image) => image.alt),
+    ["digit-9", "digit-0"]
+  );
+
+  const flatWithAltPercentDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <section class="renamed-summary">
+          <p>サクラ度は<span>${digit9}${digit0}${percentImg}</span>です。</p>
+        </section>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0PERALT01/"
+  );
+  const flatAltResult = renderedParser.extractRenderedScore(flatWithAltPercentDoc, "B0PERALT01");
+  assert.equal(flatAltResult.ok, true);
+  assert.equal(flatAltResult.score.suffix, "%");
+  assert.deepEqual(
+    flatAltResult.score.images.map((image) => image.alt),
+    ["digit-9", "digit-0"]
+  );
+
+  const ambiguousFlatDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <section class="renamed-summary">
+          <p>サクラ度は<span>${digit9}${digit0}${unmarkedImg}</span>です。</p>
+        </section>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0PERAMB01/"
+  );
+  const ambiguousResult = renderedParser.extractRenderedScore(ambiguousFlatDoc, "B0PERAMB01");
+  assert.equal(ambiguousResult.ok, false);
+  assert.equal(ambiguousResult.code, "parse_error");
 });
 
 test("extractRenderedScore keeps a score or loading state when a decoy blocked text appears on a full page", () => {
