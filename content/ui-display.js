@@ -1,6 +1,73 @@
 (function () {
   const ROOT_ID = "sakura-checker-result";
   const STYLE_ID = "sakura-checker-style";
+  const SAKURA_ORIGIN = "https://sakura-checker.jp";
+  const SAFE_DATA_IMAGE_PATTERN = /^data:image\/(?:png|jpe?g|gif|webp|avif)(?:;[^,]*)?,/i;
+
+  function sanitizeSourceUrl(urlValue) {
+    if (window.SakuraContract && typeof window.SakuraContract.isSakuraOriginUrl === "function") {
+      return window.SakuraContract.isSakuraOriginUrl(urlValue) ? String(urlValue).trim() : null;
+    }
+
+    const rawValue = typeof urlValue === "string" ? urlValue.trim() : "";
+    if (!rawValue) {
+      return null;
+    }
+
+    try {
+      const parsed = new URL(rawValue);
+      return parsed.protocol === "https:" && parsed.origin === SAKURA_ORIGIN
+        ? parsed.toString()
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function sanitizeImageSrc(srcValue) {
+    if (window.SakuraContract && typeof window.SakuraContract.resolveSakuraImageUrl === "function") {
+      return window.SakuraContract.resolveSakuraImageUrl(srcValue);
+    }
+
+    const rawValue = typeof srcValue === "string" ? srcValue.trim() : "";
+    if (!rawValue) {
+      return null;
+    }
+
+    if (SAFE_DATA_IMAGE_PATTERN.test(rawValue)) {
+      return rawValue;
+    }
+
+    if (/^data:/i.test(rawValue)) {
+      return null;
+    }
+
+    try {
+      const parsed = new URL(rawValue, SAKURA_ORIGIN);
+      return parsed.protocol === "https:" && parsed.origin === SAKURA_ORIGIN
+        ? parsed.toString()
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function createSafeImage(image, fallbackAlt) {
+    if (!image || typeof image !== "object") {
+      return null;
+    }
+
+    const safeSrc = sanitizeImageSrc(image.src);
+    if (!safeSrc) {
+      return null;
+    }
+
+    const img = document.createElement("img");
+    img.src = safeSrc;
+    img.alt = image.alt || fallbackAlt;
+    img.referrerPolicy = "no-referrer";
+    return img;
+  }
 
   function ensureStyles() {
     if (document.getElementById(STYLE_ID)) {
@@ -270,6 +337,18 @@
     return value;
   }
 
+  function getStatusSymbol(statusTone) {
+    if (statusTone === "fresh") {
+      return "✓";
+    }
+
+    if (statusTone === "error") {
+      return "×";
+    }
+
+    return "●";
+  }
+
   function createStatusIndicator(statusTone, currentLabel) {
     const value = document.createElement("div");
     value.className = "sc-value sc-status-value";
@@ -289,47 +368,6 @@
 
     value.appendChild(indicator);
     return value;
-  }
-
-  function getStatusSymbol(statusTone) {
-    if (statusTone === "fresh") {
-      return "✓";
-    }
-
-    if (statusTone === "error") {
-      return "×";
-    }
-
-    return "●";
-  }
-
-  function createVerdictNode(verdict) {
-    if (!verdict || (!verdict.image && (!verdict.lines || !verdict.lines.length))) {
-      return null;
-    }
-
-    const verdictNode = document.createElement("div");
-    verdictNode.className = "sc-verdict";
-
-    if (verdict.image) {
-      const icon = document.createElement("img");
-      icon.src = verdict.image.src;
-      icon.alt = verdict.image.alt || "サクラチェッカーの判定";
-      verdictNode.appendChild(icon);
-    }
-
-    if (Array.isArray(verdict.lines) && verdict.lines.length) {
-      const text = document.createElement("span");
-      text.className = "sc-verdict-text";
-
-      verdict.lines.forEach((line) => {
-        text.appendChild(createVerdictLineNode(line));
-      });
-
-      verdictNode.appendChild(text);
-    }
-
-    return verdictNode;
   }
 
   function createVerdictLineNode(line) {
@@ -352,6 +390,36 @@
     text.appendChild(value);
 
     return text;
+  }
+
+  function createVerdictNode(verdict) {
+    if (!verdict) {
+      return null;
+    }
+
+    const icon = createSafeImage(verdict.image, "サクラチェッカーの判定");
+    const lines = Array.isArray(verdict.lines) ? verdict.lines.filter(Boolean) : [];
+    if (!icon && !lines.length) {
+      return null;
+    }
+
+    const verdictNode = document.createElement("div");
+    verdictNode.className = "sc-verdict";
+
+    if (icon) {
+      verdictNode.appendChild(icon);
+    }
+
+    if (lines.length) {
+      const text = document.createElement("span");
+      text.className = "sc-verdict-text";
+      lines.forEach((line) => {
+        text.appendChild(createVerdictLineNode(line));
+      });
+      verdictNode.appendChild(text);
+    }
+
+    return verdictNode;
   }
 
   function createScoreValue(score, verdict) {
@@ -382,13 +450,18 @@
       return value;
     }
 
+    const safeImages = Array.isArray(score.images)
+      ? score.images.map((image) => createSafeImage(image, "サクラチェッカーのスコア")).filter(Boolean)
+      : [];
+    if (!safeImages.length) {
+      value.textContent = "-";
+      return value;
+    }
+
     const scoreImages = document.createElement("div");
     scoreImages.className = "sc-score-images";
 
-    for (const image of score.images) {
-      const img = document.createElement("img");
-      img.src = image.src;
-      img.alt = image.alt || "サクラチェッカーのスコア";
+    for (const img of safeImages) {
       scoreImages.appendChild(img);
     }
 
@@ -410,14 +483,15 @@
     const value = document.createElement("div");
     value.className = "sc-value";
 
-    if (!sourceUrl) {
+    const safeSourceUrl = sanitizeSourceUrl(sourceUrl);
+    if (!safeSourceUrl) {
       value.textContent = "-";
       return value;
     }
 
     const openLink = document.createElement("a");
     openLink.className = "sc-link sc-icon-link";
-    openLink.href = sourceUrl;
+    openLink.href = safeSourceUrl;
     openLink.target = "_blank";
     openLink.rel = "noopener noreferrer";
     openLink.title = "サクラチェッカーを開く";
@@ -523,6 +597,7 @@
   }
 
   window.UiDisplay = {
+    ROOT_ID,
     remove,
     renderError,
     renderLoading,

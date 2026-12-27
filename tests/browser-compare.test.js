@@ -13,10 +13,10 @@ const CHROME_PATHS = [
 ];
 const WAIT_TIMEOUT_MS = 30000;
 const browserCompareEnabled = process.env.ENABLE_BROWSER_COMPARE === "1";
-const parserScriptSource = fs.readFileSync(
-  path.join(__dirname, "..", "background", "rendered-score-parser.js"),
-  "utf8"
-);
+const { PARSER_SCRIPT_FILES } = require("../background/rendered-score-client.js");
+const parserScriptSource = PARSER_SCRIPT_FILES.map((relativeFile) =>
+  fs.readFileSync(path.join(__dirname, "..", relativeFile), "utf8")
+).join("\n;\n");
 
 function getChromePath() {
   return CHROME_PATHS.find((candidate) => fs.existsSync(candidate)) || null;

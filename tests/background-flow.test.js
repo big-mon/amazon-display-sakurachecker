@@ -120,3 +120,72 @@ test("background forwards the product URL to ApiClient", async () => {
   assert.equal(apiCalls.length, 1);
   assert.equal(apiCalls[0].productUrl, "https://www.amazon.co.jp/dp/B095JGJCC7");
 });
+
+test("background rejects invalid ASIN messages at the runtime boundary", () => {
+  const { apiCalls, onMessage } = loadBackgroundContext();
+  let responsePayload = null;
+
+  const keepChannelOpen = onMessage(
+    {
+      action: "checkSakuraScore",
+      asin: "../bad-asin",
+    },
+    null,
+    (payload) => {
+      responsePayload = payload;
+    }
+  );
+
+  assert.equal(keepChannelOpen, false);
+  assert.equal(apiCalls.length, 0);
+  assert.equal(responsePayload.ok, false);
+  assert.equal(responsePayload.code, "invalid_asin");
+  assert.equal(responsePayload.sourceUrl, null);
+});
+
+test("background ignores messages from another extension ID", () => {
+  const listeners = {};
+  const apiCalls = [];
+  const context = vm.createContext({
+    console,
+    importScripts: () => {},
+    chrome: {
+      runtime: {
+        id: "expected-extension-id",
+        onMessage: {
+          addListener(listener) {
+            listeners.onMessage = listener;
+          },
+        },
+      },
+    },
+    self: {
+      ApiClient: {
+        buildDetailUrl: (asin) => `https://sakura-checker.jp/search/${asin}/`,
+        checkSakuraScore: (options) => {
+          apiCalls.push(options);
+          return Promise.resolve({ ok: true });
+        },
+      },
+      addEventListener() {},
+      skipWaiting() {},
+      clients: { claim: () => Promise.resolve() },
+    },
+  });
+
+  const source = fs.readFileSync(path.join(__dirname, "..", "background.js"), "utf8");
+  vm.runInContext(source, context, { filename: "background.js" });
+
+  let responded = false;
+  const keepChannelOpen = listeners.onMessage(
+    { action: "checkSakuraScore", asin: "B095JGJCC7" },
+    { id: "other-extension-id" },
+    () => {
+      responded = true;
+    }
+  );
+
+  assert.equal(keepChannelOpen, false);
+  assert.equal(responded, false);
+  assert.equal(apiCalls.length, 0);
+});
