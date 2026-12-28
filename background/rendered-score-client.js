@@ -23,9 +23,11 @@
     const PARSER_SCRIPT_FILES = Object.freeze([
       "shared/asin-utils.js",
       "shared/sakura-contract.js",
+      "background/parser/parser-config.js",
       "background/parser/dom-visibility.js",
       "background/parser/page-status.js",
       "background/parser/extractors.js",
+      "background/parser/geometry-extractor.js",
       "background/rendered-score-parser.js",
     ]);
 

@@ -6,9 +6,13 @@
   root.SakuraDomVisibility = exportsObject;
 })(typeof self !== "undefined" ? self : globalThis, function () {
   const IGNORED_TEXT_TAGS = new Set(["#comment", "script", "style", "noscript", "template"]);
+  // Strip invisible formatting / zero-width characters (e.g. U+2060 Word Joiner in "/⁠5").
+  const INVISIBLE_FORMAT_CHARS_PATTERN =
+    /[\u00ad\u034f\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
 
   function normalizeText(value) {
     return String(value || "")
+      .replace(INVISIBLE_FORMAT_CHARS_PATTERN, "")
       .replace(/\u00a0/g, " ")
       .replace(/\s+/g, " ")
       .trim();
@@ -408,6 +412,8 @@
 
   return {
     normalizeText,
+    getWindowForContext,
+    hasActiveLayout,
     isEmptyClipPath,
     isHiddenCssDeclaration,
     isNodeHidden,

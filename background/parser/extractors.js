@@ -309,6 +309,41 @@
         }
       });
 
+      Array.from(reviewWrap.querySelectorAll(".item-review-after, .item-review-level")).forEach(
+        (section) => {
+          if (
+            cards.some((card) => card === section || card.contains(section)) ||
+            !isOwnedByReviewWrap(section)
+          ) {
+            return;
+          }
+
+          let container = section;
+          let parent = section.parentElement || section.parentNode;
+          while (parent && parent !== reviewWrap) {
+            if (
+              cards.some((card) => parent.contains(card)) ||
+              (typeof parent.querySelector === "function" &&
+                (parent.querySelector(".item-image") ||
+                  parent.querySelectorAll(".item-review-after").length > 1 ||
+                  parent.querySelectorAll(".item-review-level").length > 1))
+            ) {
+              break;
+            }
+            container = parent;
+            parent = parent.parentElement || parent.parentNode;
+          }
+
+          if (
+            !seen.has(container) &&
+            !cards.some((card) => card === container || card.contains(container))
+          ) {
+            seen.add(container);
+            cards.push(container);
+          }
+        }
+      );
+
       return cards;
     }
 
@@ -360,6 +395,24 @@
         (getRatingImages(context, itemInfo.querySelectorAll("p.item-rating")).length ||
           itemInfo.querySelector(".item-rv-score"))
       );
+    }
+
+    function hasVisibleRequestedLegacyCard(context) {
+      if (!context.requestedAsinPattern) {
+        return false;
+      }
+
+      return Array.from(context.root.querySelectorAll(".item-review-wrap")).some((reviewWrap) => {
+        if (!reviewWrapMatchesRequestedAsin(context, reviewWrap)) {
+          return false;
+        }
+
+        return getWrapItemInfos(reviewWrap).some(
+          (itemInfo) =>
+            !Visibility.isSubtreeHidden(context, itemInfo) &&
+            hasLegacyScoreSignals(context, itemInfo)
+        );
+      });
     }
 
     function hasPendingVisibleRequestedLegacyCard(context) {
@@ -795,7 +848,7 @@
       return (
         text.length > 0 &&
         text.length <= 80 &&
-        /(?:^|[\s\d])\/\s*5(?:\s|$|※|点|[^\d/])/.test(text)
+        /(?:^|[\s\d])[\/／]\s*[5５](?:\s|$|※|点|[^\d/／])/.test(text)
       );
     }
 
@@ -1054,6 +1107,7 @@
     return {
       extractItemSearchScore,
       extractLegacyScore,
+      hasVisibleRequestedLegacyCard,
       hasPendingVisibleRequestedLegacyCard,
       extractModernScore,
       extractStructuralFivePointScore,

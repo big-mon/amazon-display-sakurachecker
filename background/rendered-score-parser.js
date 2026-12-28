@@ -2,10 +2,18 @@
   const exportsObject = factory(
     root.AsinUtils,
     typeof module !== "undefined" && module.exports ? require("../shared/asin-utils.js") : null,
+    root.SakuraParserConfig,
+    typeof module !== "undefined" && module.exports
+      ? require("./parser/parser-config.js")
+      : null,
     root.SakuraPageStatus,
     typeof module !== "undefined" && module.exports ? require("./parser/page-status.js") : null,
     root.SakuraScoreExtractors,
-    typeof module !== "undefined" && module.exports ? require("./parser/extractors.js") : null
+    typeof module !== "undefined" && module.exports ? require("./parser/extractors.js") : null,
+    root.SakuraGeometryExtractor,
+    typeof module !== "undefined" && module.exports
+      ? require("./parser/geometry-extractor.js")
+      : null
   );
   if (typeof module !== "undefined" && module.exports) {
     module.exports = exportsObject;
@@ -16,14 +24,20 @@
   function (
     globalAsinUtils,
     nodeAsinUtils,
+    globalParserConfig,
+    nodeParserConfig,
     globalPageStatus,
     nodePageStatus,
     globalExtractors,
-    nodeExtractors
+    nodeExtractors,
+    globalGeometryExtractor,
+    nodeGeometryExtractor
   ) {
     const AsinUtils = globalAsinUtils || nodeAsinUtils;
+    const ParserConfig = globalParserConfig || nodeParserConfig;
     const PageStatus = globalPageStatus || nodePageStatus;
     const Extractors = globalExtractors || nodeExtractors;
+    const GeometryExtractor = globalGeometryExtractor || nodeGeometryExtractor;
 
     function escapeRegExp(value) {
       return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -74,7 +88,16 @@
       return PageStatus.detectBlockedPageBody(context) || fallbackFailure;
     }
 
-    function extractRenderedScore(root, requestedAsin) {
+    function resolveExtractionMode(options) {
+      const overrideMode = options && options.extractionMode;
+      if (ParserConfig && typeof ParserConfig.resolveExtractionMode === "function") {
+        return ParserConfig.resolveExtractionMode(overrideMode);
+      }
+
+      return overrideMode === "geometry-first" ? "geometry-first" : "dom-first";
+    }
+
+    function extractRenderedScore(root, requestedAsin, options = {}) {
       const context = createContext(root, requestedAsin);
       if (!context) {
         return PageStatus.createFailure(
@@ -83,6 +106,9 @@
           false
         );
       }
+
+      const extractionMode = resolveExtractionMode(options);
+      const isGeometryFirst = extractionMode === "geometry-first";
 
       // Phase 1: Preflight terminal URL status checks.
       const preflightFailure =
@@ -99,6 +125,14 @@
         return itemSearch;
       }
 
+      // Optional geometry-first primary /5 attempt (configured via parser-config.js or options).
+      if (isGeometryFirst && GeometryExtractor) {
+        const geometricPrimary = GeometryExtractor.extractGeometricFivePointScore(context);
+        if (geometricPrimary) {
+          return geometricPrimary;
+        }
+      }
+
       // Phase 3: Primary /5 card extraction (with hidden/pending card protection).
       const legacy = Extractors.extractLegacyScore(context);
       if (legacy && legacy.ok) {
@@ -113,6 +147,15 @@
           return structuralFivePoint;
         }
 
+        if (!isGeometryFirst && GeometryExtractor) {
+          const geometricFivePoint = GeometryExtractor.extractGeometricFivePointScore(context, {
+            requireAnchorMatch: true,
+          });
+          if (geometricFivePoint) {
+            return geometricFivePoint;
+          }
+        }
+
         return preferBlockedBodyOr(
           context,
           PageStatus.createFailure(
@@ -123,7 +166,28 @@
         );
       }
 
+      // Default dom-first fallback: try anchored geometric /5 before dropping to % summary when no visible legacy card matched.
+      if (
+        !isGeometryFirst &&
+        GeometryExtractor &&
+        !Extractors.hasVisibleRequestedLegacyCard(context)
+      ) {
+        const geometricFivePoint = GeometryExtractor.extractGeometricFivePointScore(context, {
+          requireAnchorMatch: true,
+        });
+        if (geometricFivePoint) {
+          return geometricFivePoint;
+        }
+      }
+
       // Phase 4: Modern % summary and ambiguous legacy fallback.
+      if (isGeometryFirst && GeometryExtractor) {
+        const geometricPercent = GeometryExtractor.extractGeometricPercentScore(context);
+        if (geometricPercent) {
+          return geometricPercent;
+        }
+      }
+
       const modern = Extractors.extractModernScore(context);
       if (modern) {
         return modern;
@@ -141,10 +205,18 @@
         return preferBlockedBodyOr(context, nonOkLegacy);
       }
 
-      // Phase 5: Class-resilient structural fallback and terminal page classification.
+      // Phase 5: Class-resilient structural fallback.
       const structural = Extractors.extractStructuralScore(context);
       if (structural) {
         return structural;
+      }
+
+      // Phase 6: Final geometric layout fallback (handles unanchored / fully obfuscated pages).
+      if (!isGeometryFirst && GeometryExtractor) {
+        const geometricFallback = GeometryExtractor.extractGeometricScore(context);
+        if (geometricFallback) {
+          return geometricFallback;
+        }
       }
 
       return preferBlockedBodyOr(context, PageStatus.buildFallbackResult(context));
