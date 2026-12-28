@@ -5,6 +5,7 @@ const path = require("node:path");
 const { Window } = require("happy-dom");
 
 const fixtures = require("./fixtures.js");
+const parserConfig = require("../background/parser/parser-config.js");
 const renderedParser = require("../background/rendered-score-parser.js");
 
 function parseDocument(html, url = "https://sakura-checker.jp/search/B08N5WRWNW/") {
@@ -1453,6 +1454,194 @@ test("extractRenderedScore extracts a visible card with randomized classes among
   );
 });
 
+test("extractRenderedScore handles randomized card/box wrappers and invisible format characters in /5 and percent markers", () => {
+  const decoyImg = fixtures.sampleImageTag.replace('alt="score"', 'alt="decoy-digit"');
+  const realImg1 = fixtures.sampleImageTag.replace('alt="score"', 'alt="real-dash"');
+  const realImg2 = fixtures.sampleImageTag.replace('alt="score"', 'alt="real-2"');
+  const realImg3 = fixtures.sampleImageTag.replace('alt="score"', 'alt="real-3"');
+
+  // Mirrors live Sakura Checker markup: both .item-info and .item-review-box classes are randomized
+  // while .item-review-after/.item-review-level remain, and U+2060 Word Joiner is inserted into "/5".
+  const randomizedBoxWithWordJoinerDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <head><style>.decoyA { display: none; }</style></head>
+      <body>
+        <div class="item-review-wrap">
+          <div class="item-image">
+            <a href="https://www.amazon.co.jp/dp/B0GFD6ZCY8?tag=sakurachecker-22"></a>
+          </div>
+          <div class="item-info decoyA">
+            <div class="item-review-box">
+              <div class="item-review-after">
+                <p class="item-rating"><span>${decoyImg}</span>/5</p>
+              </div>
+              <div class="item-review-level">
+                <p class="item-rv-lv"><img src="/images/rv_level01.png" alt=""></p>
+                <p class="item-rv-score">Amazonと<br>同等のスコア</p>
+              </div>
+            </div>
+          </div>
+          <div class="XWu6JF46hc6t8IT7 EObqzBxet8V3" data-nosnippet="">
+            <div class="lGsETE3P40">
+              <div class="item-review-after">
+                <p class="item-logo"><img src="/images/logo_s.png" alt="サクラチェッカー"></p>
+                <p class="item-rating"><span>${realImg1}<img alt="" style="display:none"></span>/\u20605</p>
+                <p class="item-num"><span class="boldtxt">- 件</span>の評価</p>
+              </div>
+              <div class="item-review-level">
+                <p class="item-rv-lv item-rv-lv01"><img src="/images/rv_level04.png" alt=""></p>
+                <p class="item-rv-score">Amazonより<br>かなり低いスコア</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0GFD6ZCY8/"
+  );
+
+  const randomizedBoxResult = renderedParser.extractRenderedScore(
+    randomizedBoxWithWordJoinerDoc,
+    "B0GFD6ZCY8"
+  );
+  assert.equal(randomizedBoxResult.ok, true);
+  assert.equal(randomizedBoxResult.score.kind, "visual-image");
+  assert.equal(randomizedBoxResult.score.suffix, "/5");
+  assert.deepEqual(
+    randomizedBoxResult.score.images.map((image) => image.alt),
+    ["real-dash"]
+  );
+  assert.equal(
+    randomizedBoxResult.verdict.image.src,
+    "https://sakura-checker.jp/images/rv_level04.png"
+  );
+  assert.deepEqual(randomizedBoxResult.verdict.lines, ["Amazonより", "かなり低いスコア"]);
+
+  // Structural /5 fallback also works when all classes are randomized AND U+2060 / U+200B are inserted.
+  const fullyRandomizedWordJoinerDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <head><style>.decoyA { display: none; }</style></head>
+      <body>
+        <div class="item-review-wrap">
+          <div class="item-image">
+            <a href="https://www.amazon.co.jp/dp/B0GFD6ZCY8/"></a>
+          </div>
+          <div class="item-info decoyA">
+            <div class="item-review-box">
+              <div class="item-review-after">
+                <p class="item-rating"><span>${decoyImg}</span>/5</p>
+              </div>
+            </div>
+          </div>
+          <div class="randCard123" data-nosnippet="">
+            <div class="randBox456">
+              <p class="randRating789"><span>${realImg1}${realImg2}${realImg3}</span>/\u2060\u200b5</p>
+              <p>589件の評価</p>
+              <div class="randLevel000">
+                <p><img src="/images/rv_level04.png" alt=""></p>
+                <p>Amazon\u2060より<br>かなり低いスコア</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0GFD6ZCY8/"
+  );
+
+  const fullyRandomizedResult = renderedParser.extractRenderedScore(
+    fullyRandomizedWordJoinerDoc,
+    "B0GFD6ZCY8"
+  );
+  assert.equal(fullyRandomizedResult.ok, true);
+  assert.equal(fullyRandomizedResult.score.suffix, "/5");
+  assert.deepEqual(
+    fullyRandomizedResult.score.images.map((image) => image.alt),
+    ["real-dash", "real-2", "real-3"]
+  );
+  assert.deepEqual(fullyRandomizedResult.verdict.lines, ["Amazonより", "かなり低いスコア"]);
+
+  // Multi-card shared container keeps hidden and visible randomized cards separate.
+  const sharedParentRandomizedCardsDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <head><style>.hiddenCard { display: none; }</style></head>
+      <body>
+        <div class="item-review-wrap">
+          <div class="item-image">
+            <a href="https://www.amazon.co.jp/dp/B0SHARED01/"></a>
+          </div>
+          <div class="shared-container">
+            <div class="randHidden hiddenCard">
+              <div class="item-review-after">
+                <p class="item-rating"><span>${decoyImg}</span>/5</p>
+              </div>
+              <div class="item-review-level">
+                <p class="item-rv-lv"><img src="/images/rv_level01.png" alt=""></p>
+                <p class="item-rv-score">Hidden score</p>
+              </div>
+            </div>
+            <div class="randVisible">
+              <div class="item-review-after">
+                <p class="item-rating"><span>${realImg2}</span>/\u20605</p>
+              </div>
+              <div class="item-review-level">
+                <p class="item-rv-lv"><img src="/images/rv_level03.png" alt=""></p>
+                <p class="item-rv-score">Amazonより<br>低いスコア</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0SHARED01/"
+  );
+
+  const sharedParentResult = renderedParser.extractRenderedScore(
+    sharedParentRandomizedCardsDoc,
+    "B0SHARED01"
+  );
+  assert.equal(sharedParentResult.ok, true);
+  assert.equal(sharedParentResult.score.suffix, "/5");
+  assert.deepEqual(
+    sharedParentResult.score.images.map((image) => image.alt),
+    ["real-2"]
+  );
+  assert.equal(
+    sharedParentResult.verdict.image.src,
+    "https://sakura-checker.jp/images/rv_level03.png"
+  );
+
+  // Structural percent fallback strips zero-width characters from "サクラ度は".
+  const obfuscatedPercentDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <section class="renamed-sakura-summary">
+          <p class="renamed-alert">サ\u200bクラ度\u2060は<span>${realImg2}<img src="data:image/png;base64,PER" alt="%"></span>です。</p>
+          <span class="renamed-msg">サクラに\u2060注意！</span>
+          <p><img src="/images/sakura_lv04.png" alt="危険"></p>
+        </section>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0PERZWJ01/"
+  );
+
+  const obfuscatedPercentResult = renderedParser.extractRenderedScore(
+    obfuscatedPercentDoc,
+    "B0PERZWJ01"
+  );
+  assert.equal(obfuscatedPercentResult.ok, true);
+  assert.equal(obfuscatedPercentResult.score.suffix, "%");
+  assert.deepEqual(
+    obfuscatedPercentResult.score.images.map((image) => image.alt),
+    ["real-2"]
+  );
+  assert.deepEqual(obfuscatedPercentResult.verdict.lines, ["サクラに注意！"]);
+});
+
 test("extractRenderedScore structural fallback rejects unsafe score images", () => {
   const document = parseDocument(
     `<!DOCTYPE html>
@@ -1480,4 +1669,335 @@ test("extractRenderedScore reports parse_error for unrelated markup", () => {
   assert.equal(result.ok, false);
   assert.equal(result.code, "parse_error");
   assert.equal(result.retryable, false);
+});
+
+function installMockLayout(document, rectMap, { hiddenNodes = new Set(), scrollX = 0, scrollY = 0 } = {}) {
+  const defaultBodyRect = { left: 0, top: 0, right: 1280, bottom: 2400, width: 1280, height: 2400 };
+  const fallbackRect = { left: 10, top: 10, right: 100, bottom: 30, width: 90, height: 20 };
+
+  document.body.getBoundingClientRect = () => defaultBodyRect;
+
+  for (const el of document.querySelectorAll("*")) {
+    const rect = rectMap.get(el) || fallbackRect;
+    el.getBoundingClientRect = () => rect;
+    el.checkVisibility = () => !hiddenNodes.has(el);
+  }
+
+  Object.defineProperty(document, "defaultView", {
+    configurable: true,
+    value: {
+      scrollX,
+      scrollY,
+      getComputedStyle(node) {
+        if (hiddenNodes.has(node)) {
+          return { display: "none", visibility: "visible", opacity: "1", overflow: "visible" };
+        }
+        return { display: "block", visibility: "visible", opacity: "1", overflow: "visible" };
+      },
+    },
+  });
+}
+
+function makeRect(left, top, width, height) {
+  return { left, top, width, height, right: left + width, bottom: top + height };
+}
+
+test("SakuraParserConfig defaults to dom-first and resolves valid extraction modes", () => {
+  assert.equal(parserConfig.EXTRACTION_MODES.DOM_FIRST, "dom-first");
+  assert.equal(parserConfig.EXTRACTION_MODES.GEOMETRY_FIRST, "geometry-first");
+  assert.equal(parserConfig.DEFAULT_CONFIG.extractionMode, "dom-first");
+  assert.equal(parserConfig.resolveExtractionMode(), "dom-first");
+  assert.equal(parserConfig.resolveExtractionMode("geometry-first"), "geometry-first");
+  assert.equal(parserConfig.resolveExtractionMode("dom-first"), "dom-first");
+  assert.equal(parserConfig.resolveExtractionMode("invalid-mode"), "dom-first");
+});
+
+test("extractRenderedScore uses geometric layout fallback when classes and /5 text are completely obfuscated", () => {
+  const document = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <div class="hero-section">
+          <div class="hero-media">
+            <a href="https://www.amazon.co.jp/dp/B0GEOM0001?tag=sakurachecker-22">
+              <img class="hero-photo" src="https://m.media-amazon.com/images/I/product.jpg" alt="">
+            </a>
+          </div>
+          <div class="item-info decoy-hidden">
+            <p class="item-rating"><span><img class="decoy-img" src="data:image/png;base64,DECOY" alt="decoy"></span>/5</p>
+          </div>
+          <div class="obf-card-outer">
+            <div class="obf-score-row">
+              <img class="score-g1" src="data:image/png;base64,G1" alt="digit-3">
+              <img class="score-g2" src="data:image/png;base64,G2" alt="dot">
+              <img class="score-g3" src="data:image/png;base64,G3" alt="digit-8">
+            </div>
+            <div class="obf-verdict-box">
+              <img class="verdict-icon" src="/images/rv_level02.png" alt="">
+              <p class="verdict-label">Amazonより<br>少し低いスコア</p>
+            </div>
+          </div>
+        </div>
+        <div class="sakuraBlock">
+          <p class="sakura-alert">サクラ度は<span class="sakura-num"><img class="pct-g1" src="data:image/png;base64,P9" alt="pct-9"><span class="sakura-num-per"><img class="pct-sign" src="data:image/png;base64,PER" alt="%"></span></span>です。</p>
+          <span class="sakura-msg">危険な商品です！</span>
+          <p class="sakura-rating"><img class="pct-verdict-icon" src="/images/sakura_lv04.png" alt=""></p>
+        </div>
+        <div class="related-ranking">
+          <a href="/search/B0OTHER999/">関連商品</a>
+          <p class="related-score">
+            <img class="rel-g1" src="data:image/png;base64,R1" alt="rel-1">
+            <img class="rel-g2" src="data:image/png;base64,R2" alt="rel-2">
+          </p>
+        </div>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0GEOM0001/"
+  );
+
+  const rectMap = new Map([
+    [document.querySelector(".hero-photo"), makeRect(160, 386, 110, 150)],
+    [document.querySelector(".score-g1"), makeRect(516, 453, 24, 30)],
+    [document.querySelector(".score-g2"), makeRect(540, 453, 8, 30)],
+    [document.querySelector(".score-g3"), makeRect(548, 453, 23, 30)],
+    [document.querySelector(".verdict-icon"), makeRect(705, 414, 88, 88)],
+    [document.querySelector(".verdict-label"), makeRect(695, 508, 120, 34)],
+    [document.querySelector(".pct-g1"), makeRect(460, 873, 26, 36)],
+    [document.querySelector(".pct-sign"), makeRect(486, 887, 21, 22)],
+    [document.querySelector(".pct-verdict-icon"), makeRect(280, 946, 400, 74)],
+    [document.querySelector(".rel-g1"), makeRect(98, 1766, 12, 15)],
+    [document.querySelector(".rel-g2"), makeRect(110, 1766, 12, 15)],
+  ]);
+  const hiddenNodes = new Set([
+    document.querySelector(".decoy-hidden"),
+    document.querySelector(".decoy-img"),
+  ]);
+  installMockLayout(document, rectMap, { hiddenNodes });
+
+  // Default dom-first mode falls back to geometric /5 (before dropping to % summary).
+  const domFirstResult = renderedParser.extractRenderedScore(document, "B0GEOM0001");
+  assert.equal(domFirstResult.ok, true);
+  assert.equal(domFirstResult.score.kind, "visual-image");
+  assert.equal(domFirstResult.score.suffix, "/5");
+  assert.deepEqual(
+    domFirstResult.score.images.map((img) => img.alt),
+    ["digit-3", "dot", "digit-8"]
+  );
+  assert.equal(domFirstResult.verdict.image.src, "https://sakura-checker.jp/images/rv_level02.png");
+  assert.deepEqual(domFirstResult.verdict.lines, ["Amazonより", "少し低いスコア"]);
+});
+
+test("extractRenderedScore geometric fallback supports mobile stacked layout and rejects unsafe or other-ASIN clusters", () => {
+  const mobileDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <div class="mobile-hero">
+          <a href="https://www.amazon.co.jp/dp/B0MOBILE01/">
+            <img class="hero-photo" src="https://m.media-amazon.com/images/I/mobile.jpg" alt="">
+          </a>
+          <div class="mobile-score">
+            <img class="m-g1" src="data:image/png;base64,M1" alt="m-4">
+            <img class="m-g2" src="data:image/png;base64,M2" alt="m-dot">
+            <img class="m-g3" src="data:image/png;base64,M3" alt="m-5">
+          </div>
+          <div class="mobile-verdict">
+            <img class="m-vicon" src="/images/rv_level01.png" alt="">
+            <p class="m-vtext">Amazonと<br>同等のスコア</p>
+          </div>
+        </div>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0MOBILE01/"
+  );
+
+  installMockLayout(
+    mobileDoc,
+    new Map([
+      [mobileDoc.querySelector(".hero-photo"), makeRect(180, 420, 120, 150)],
+      [mobileDoc.querySelector(".m-g1"), makeRect(107, 665, 24, 30)],
+      [mobileDoc.querySelector(".m-g2"), makeRect(131, 665, 8, 30)],
+      [mobileDoc.querySelector(".m-g3"), makeRect(139, 665, 23, 30)],
+      [mobileDoc.querySelector(".m-vicon"), makeRect(296, 626, 88, 88)],
+      [mobileDoc.querySelector(".m-vtext"), makeRect(290, 720, 110, 32)],
+    ])
+  );
+
+  const mobileResult = renderedParser.extractRenderedScore(mobileDoc, "B0MOBILE01");
+  assert.equal(mobileResult.ok, true);
+  assert.equal(mobileResult.score.suffix, "/5");
+  assert.deepEqual(
+    mobileResult.score.images.map((img) => img.alt),
+    ["m-4", "m-dot", "m-5"]
+  );
+  assert.equal(mobileResult.verdict.image.src, "https://sakura-checker.jp/images/rv_level01.png");
+
+  // Unsafe sibling image in geometric cluster must be rejected.
+  const unsafeDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <a href="https://www.amazon.co.jp/dp/B0UNSAFE02/">
+          <img class="hero-photo" src="https://m.media-amazon.com/images/I/x.jpg" alt="">
+        </a>
+        <div class="score-row">
+          <img class="safe-g" src="data:image/png;base64,SAFE" alt="safe">
+          <img class="bad-g" src="https://tracker.invalid/pixel.png" alt="bad">
+        </div>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0UNSAFE02/"
+  );
+  installMockLayout(
+    unsafeDoc,
+    new Map([
+      [unsafeDoc.querySelector(".hero-photo"), makeRect(160, 386, 110, 150)],
+      [unsafeDoc.querySelector(".safe-g"), makeRect(516, 453, 24, 30)],
+      [unsafeDoc.querySelector(".bad-g"), makeRect(540, 453, 24, 30)],
+    ])
+  );
+
+  const unsafeResult = renderedParser.extractRenderedScore(unsafeDoc, "B0UNSAFE02", {
+    extractionMode: "geometry-first",
+  });
+  assert.equal(unsafeResult.ok, false);
+  assert.equal(unsafeResult.code, "parse_error");
+});
+
+test("extractRenderedScore geometry-first mode runs geometric detection before DOM selectors while preserving preflight and fallback", () => {
+  const document = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <div class="page-grid">
+          <a href="https://www.amazon.co.jp/dp/B0MODE0001/">
+            <img class="hero-photo" src="https://m.media-amazon.com/images/I/mode.jpg" alt="">
+          </a>
+          <div class="obf-hero-card">
+            <div class="obf-digits">
+              <img class="geo-1" src="data:image/png;base64,GEO1" alt="geo-4">
+              <img class="geo-2" src="data:image/png;base64,GEO2" alt="geo-dot">
+              <img class="geo-3" src="data:image/png;base64,GEO3" alt="geo-2">
+            </div>
+            <img class="geo-verdict" src="/images/rv_level01.png" alt="">
+            <p class="geo-verdict-text">Amazonと<br>同等のスコア</p>
+          </div>
+          <div class="item-review-wrap">
+            <div class="item-image">
+              <a href="https://www.amazon.co.jp/dp/B0MODE0001/">リンク</a>
+            </div>
+            <div class="item-info dom-card">
+              <div class="item-review-box">
+                <div class="item-review-after">
+                  <p class="item-rating"><span><img class="dom-1" src="data:image/png;base64,DOM1" alt="dom-1"></span>/5</p>
+                </div>
+                <div class="item-review-level">
+                  <p class="item-rv-lv"><img class="dom-verdict" src="/images/rv_level04.png" alt=""></p>
+                  <p class="item-rv-score">Amazonより<br>かなり低いスコア</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0MODE0001/"
+  );
+
+  installMockLayout(
+    document,
+    new Map([
+      [document.querySelector(".hero-photo"), makeRect(160, 386, 110, 150)],
+      [document.querySelector(".geo-1"), makeRect(516, 453, 24, 30)],
+      [document.querySelector(".geo-2"), makeRect(540, 453, 8, 30)],
+      [document.querySelector(".geo-3"), makeRect(548, 453, 23, 30)],
+      [document.querySelector(".geo-verdict"), makeRect(705, 414, 88, 88)],
+      [document.querySelector(".geo-verdict-text"), makeRect(695, 508, 120, 34)],
+      // DOM card sits far below the hero image.
+      [document.querySelector(".dom-1"), makeRect(516, 1500, 24, 30)],
+      [document.querySelector(".dom-verdict"), makeRect(705, 1460, 88, 88)],
+    ])
+  );
+
+  // In default dom-first mode, the DOM selector wins.
+  const domFirstResult = renderedParser.extractRenderedScore(document, "B0MODE0001", {
+    extractionMode: "dom-first",
+  });
+  assert.equal(domFirstResult.ok, true);
+  assert.deepEqual(
+    domFirstResult.score.images.map((img) => img.alt),
+    ["dom-1"]
+  );
+
+  // In geometry-first mode, the hero-anchored geometric score wins first.
+  const geoFirstResult = renderedParser.extractRenderedScore(document, "B0MODE0001", {
+    extractionMode: "geometry-first",
+  });
+  assert.equal(geoFirstResult.ok, true);
+  assert.equal(geoFirstResult.score.suffix, "/5");
+  assert.deepEqual(
+    geoFirstResult.score.images.map((img) => img.alt),
+    ["geo-4", "geo-dot", "geo-2"]
+  );
+  assert.equal(geoFirstResult.verdict.image.src, "https://sakura-checker.jp/images/rv_level01.png");
+
+  // Preflight blocked check still takes precedence in geometry-first mode.
+  const blockedDoc = parseDocument(
+    fixtures.renderedBlockedHtml,
+    "https://sakura-checker.jp/error/accessdenied/"
+  );
+  const blockedResult = renderedParser.extractRenderedScore(blockedDoc, "B0MODE0001", {
+    extractionMode: "geometry-first",
+  });
+  assert.equal(blockedResult.ok, false);
+  assert.equal(blockedResult.code, "blocked");
+
+  // Static DOM without active layout falls back cleanly to DOM extraction in geometry-first mode.
+  const staticDoc = parseDocument(fixtures.realisticPageHtml);
+  const staticResult = renderedParser.extractRenderedScore(staticDoc, "B095JGJCC7", {
+    extractionMode: "geometry-first",
+  });
+  assert.equal(staticResult.ok, true);
+  assert.equal(staticResult.score.suffix, "/5");
+});
+
+test("extractRenderedScore geometric fallback extracts percent score when classes and prefix text are removed", () => {
+  const document = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <section class="obf-percent-block">
+          <div class="obf-percent-row">
+            <img class="p-d1" src="data:image/png;base64,P9" alt="digit-9">
+            <img class="p-d2" src="data:image/png;base64,P5" alt="digit-5">
+            <img class="p-sym" src="data:image/png;base64,PSYM" alt="%">
+          </div>
+          <p class="obf-percent-msg">サクラに注意！</p>
+          <img class="obf-percent-icon" src="/images/sakura_lv90.png" alt="">
+        </section>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0GEOPCT01/"
+  );
+
+  installMockLayout(
+    document,
+    new Map([
+      [document.querySelector(".p-d1"), makeRect(460, 873, 26, 36)],
+      [document.querySelector(".p-d2"), makeRect(486, 873, 26, 36)],
+      [document.querySelector(".p-sym"), makeRect(512, 887, 21, 22)],
+      [document.querySelector(".obf-percent-msg"), makeRect(420, 915, 140, 22)],
+      [document.querySelector(".obf-percent-icon"), makeRect(280, 946, 400, 74)],
+    ])
+  );
+
+  const result = renderedParser.extractRenderedScore(document, "B0GEOPCT01");
+  assert.equal(result.ok, true);
+  assert.equal(result.score.suffix, "%");
+  assert.deepEqual(
+    result.score.images.map((img) => img.alt),
+    ["digit-9", "digit-5"]
+  );
+  assert.equal(result.verdict.image.src, "https://sakura-checker.jp/images/sakura_lv90.png");
+  assert.deepEqual(result.verdict.lines, ["サクラに注意！"]);
 });
