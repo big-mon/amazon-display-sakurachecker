@@ -2001,3 +2001,162 @@ test("extractRenderedScore geometric fallback extracts percent score when classe
   assert.equal(result.verdict.image.src, "https://sakura-checker.jp/images/sakura_lv90.png");
   assert.deepEqual(result.verdict.lines, ["サクラに注意！"]);
 });
+
+test("extractRenderedScore ignores empty, invisible, and tiny SVG/raster spacers even with decoy alt text while rejecting dangerous SVGs and trackers", () => {
+  const svgSpacer =
+    "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='2'%20height='2'/%3E";
+  const svgTransparentRectSpacer =
+    "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='3'%20height='3'%3E%3C!--%20decoy%20--%3E%3Crect%20width='3'%20height='3'%20fill='none'/%3E%3C/svg%3E";
+  const svgCssSizedPassiveSpacer =
+    "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2010%2010'%3E%3Crect%20width='10'%20height='10'%20fill='%23fff'/%3E%3C/svg%3E";
+
+  // 1. Legacy /5 card with obfuscated wrapper, Word Joiner /5, hidden empty img, and multiple SVG/raster spacers with decoy alt text.
+  const legacyDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <head><style>.decoyHide { display: none; }</style></head>
+      <body>
+        <div class="item-review-wrap">
+          <div class="item-image">
+            <a href="https://www.amazon.co.jp/dp/B0SVGSPC01/"><img class="hero-photo" src="https://m.media-amazon.com/images/I/x.jpg" alt=""></a>
+          </div>
+          <div class="item-info decoyHide">
+            <div class="item-review-box">
+              <div class="item-review-after">
+                <p class="item-rating"><span><img src="data:image/png;base64,DECOY" alt="decoy"></span>/5</p>
+              </div>
+            </div>
+          </div>
+          <div class="RandCard01 RandCard02">
+            <div class="RandBox01">
+              <div class="item-review-after">
+                <p class="item-logo"><img src="/images/logo_s.png" alt="サクラチェッカー"></p>
+                <p class="item-rating"><span><img class="svg-spacer-1" src="${svgTransparentRectSpacer}" alt="x1a2" style="width:3px;height:3px;margin-right:-3px"><img class="g1" src="data:image/png;base64,FOUR" alt="4"><img class="g2" src="data:image/png;base64,DOT" alt="."><img class="svg-spacer-2" src="${svgCssSizedPassiveSpacer}" alt="spacer-mid" style="width:4px;height:4px;margin-right:-4px"><img class="g3" src="data:image/png;base64,TWO" alt="2"><img class="g4" src="data:image/png;base64,NINE" alt="9"><img alt="" style="display:none"><img class="tiny-png" src="data:image/png;base64,TINY" alt="decoy-alt" style="width:3px;height:3px;margin-right:-3px"><img class="svg-spacer-3" src="${svgSpacer}" alt="tail" style="width:2px;height:2px;margin-right:-2px"></span>/\u20605</p>
+              </div>
+              <div class="item-review-level">
+                <p class="item-rv-lv item-rv-lv01"><img class="verdict-img" src="/images/rv_level01.png" alt=""></p>
+                <p class="item-rv-score">Amazonと<br>同等のスコア</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0SVGSPC01/"
+  );
+
+  const legacyResult = renderedParser.extractRenderedScore(legacyDoc, "B0SVGSPC01");
+  assert.equal(legacyResult.ok, true);
+  assert.equal(legacyResult.score.suffix, "/5");
+  assert.deepEqual(
+    legacyResult.score.images.map((img) => img.src),
+    [
+      "data:image/png;base64,FOUR",
+      "data:image/png;base64,DOT",
+      "data:image/png;base64,TWO",
+      "data:image/png;base64,NINE",
+    ]
+  );
+  assert.equal(legacyResult.verdict.image.src, "https://sakura-checker.jp/images/rv_level01.png");
+
+  // Also verify geometry-first accepts the same container with multiple SVG + tiny raster spacers.
+  installMockLayout(
+    legacyDoc,
+    new Map([
+      [legacyDoc.querySelector(".hero-photo"), makeRect(160, 386, 110, 150)],
+      [legacyDoc.querySelector(".svg-spacer-1"), makeRect(498, 480, 3, 3)],
+      [legacyDoc.querySelector(".g1"), makeRect(500, 453, 22, 30)],
+      [legacyDoc.querySelector(".g2"), makeRect(522, 453, 8, 30)],
+      [legacyDoc.querySelector(".svg-spacer-2"), makeRect(530, 479, 4, 4)],
+      [legacyDoc.querySelector(".g3"), makeRect(530, 453, 22, 30)],
+      [legacyDoc.querySelector(".g4"), makeRect(552, 453, 22, 30)],
+      [legacyDoc.querySelector(".tiny-png"), makeRect(574, 480, 3, 3)],
+      [legacyDoc.querySelector(".svg-spacer-3"), makeRect(574, 481, 2, 2)],
+      [legacyDoc.querySelector(".verdict-img"), makeRect(705, 414, 88, 88)],
+      [legacyDoc.querySelector(".item-rv-score"), makeRect(695, 508, 120, 34)],
+    ])
+  );
+  const geoResult = renderedParser.extractRenderedScore(legacyDoc, "B0SVGSPC01", {
+    extractionMode: "geometry-first",
+  });
+  assert.equal(geoResult.ok, true);
+  assert.equal(geoResult.score.suffix, "/5");
+  assert.equal(geoResult.score.images.length, 4);
+
+  // 2. Modern % alert with leading 2x2 empty SVG spacer and decoy alt.
+  const modernDoc = parseDocument(
+    `<!DOCTYPE html>
+    <html lang="ja">
+      <body>
+        <div class="sakuraBlock">
+          <div class="inner">
+            <p class="sakura-alert" style="display:none;"><span class="sakura-num"><span class="sakura-num-per"></span></span></p>
+            <p class="sakura-alert">サクラ度は<span class="sakura-num"><img src="${svgTransparentRectSpacer}" alt="noise" style="width:3px;height:3px;margin-right:-3px"><img src="data:image/png;base64,NINE" alt=""><img src="data:image/png;base64,ZERO" alt=""><span class="sakura-num-per"><img src="data:image/png;base64,PCT" alt="%"></span></span>です。</p>
+            <span class="sakura-msg">サクラに注意！</span>
+            <p class="sakura-rating"><img src="/images/sakura_lv90.png" alt=""></p>
+          </div>
+        </div>
+      </body>
+    </html>`,
+    "https://sakura-checker.jp/search/B0SVGSPC02/"
+  );
+
+  const modernResult = renderedParser.extractRenderedScore(modernDoc, "B0SVGSPC02");
+  assert.equal(modernResult.ok, true);
+  assert.equal(modernResult.score.suffix, "%");
+  assert.deepEqual(
+    modernResult.score.images.map((img) => img.src),
+    ["data:image/png;base64,NINE", "data:image/png;base64,ZERO"]
+  );
+
+  // 3. Dangerous SVGs, real-sized SVG glyphs, or tiny external trackers alongside safe PNGs must still be rejected.
+  const unsafeCases = [
+    {
+      src: "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%3E%3Cscript%3Ealert(1)%3C/script%3E%3C/svg%3E",
+      style: "width:2px;height:2px;margin-right:-2px",
+    },
+    {
+      src: "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20onload='alert(1)'/%3E",
+      style: "width:2px;height:2px;margin-right:-2px",
+    },
+    {
+      src: "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='2'%20height='2'%3E%3Ctext%3E5%3C/text%3E%3C/svg%3E",
+      style: "width:2px;height:2px;margin-right:-2px",
+    },
+    {
+      src: "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='24'%20height='30'%3E%3Cpath%20d='M0%200h20v20z'/%3E%3C/svg%3E",
+      style: "width:24px;height:30px",
+    },
+    {
+      src: "https://tracker.invalid/pixel.png",
+      style: "width:2px;height:2px;margin-right:-2px",
+    },
+  ];
+
+  for (const { src: unsafeSrc, style } of unsafeCases) {
+    const unsafeDoc = parseDocument(
+      `<!DOCTYPE html>
+      <html lang="ja">
+        <body>
+          <div class="item-review-wrap">
+            <div class="item-info">
+              <div class="item-review-box">
+                <div class="item-review-after">
+                  <p class="item-rating"><span>
+                    <img src="data:image/png;base64,SAFE" alt="4">
+                    <img src="${unsafeSrc}" alt="" style="${style}">
+                  </span>/5</p>
+                </div>
+                <div class="item-review-level">
+                  <p class="item-rv-score">Amazonと同等のスコア</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </body>
+      </html>`
+    );
+    const unsafeResult = renderedParser.extractRenderedScore(unsafeDoc);
+    assert.equal(unsafeResult.ok, false, `Expected rejection for ${unsafeSrc}`);
+  }
+});

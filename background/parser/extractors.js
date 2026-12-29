@@ -88,7 +88,7 @@
       );
     }
 
-    function isPlaceholderRatingImage(image) {
+    function isPlaceholderRatingImage(context, image) {
       if (!image || typeof image.getAttribute !== "function") {
         return false;
       }
@@ -98,7 +98,30 @@
         return true;
       }
 
-      return Contract.isSpacerImageSrc(src);
+      const trimmedSrc = String(src).trim();
+      if (Contract.isSpacerImageSrc(trimmedSrc)) {
+        return true;
+      }
+
+      const alt = Visibility.normalizeText(image.getAttribute("alt") || "");
+      const isPercentAlt = /[%％]/.test(alt);
+      if (
+        !isPercentAlt &&
+        typeof Visibility.isTinyLayoutBox === "function" &&
+        Visibility.isTinyLayoutBox(context, image, 6)
+      ) {
+        if (/^data:image\//i.test(trimmedSrc) && Contract.resolveSakuraImageUrl(trimmedSrc)) {
+          return true;
+        }
+        if (
+          typeof Contract.isPassiveSvgDataUri === "function" &&
+          Contract.isPassiveSvgDataUri(trimmedSrc)
+        ) {
+          return true;
+        }
+      }
+
+      return false;
     }
 
     function getImagePayload(context, image) {
@@ -128,7 +151,7 @@
       const imageGroups = Array.from(ratingNodes, (ratingNode) => {
         const images = Array.from(ratingNode.querySelectorAll("img")).filter(
           (image) =>
-            !isPlaceholderRatingImage(image) &&
+            !isPlaceholderRatingImage(context, image) &&
             !Visibility.isSubtreeHidden(context, image, ratingNode)
         );
         if (!images.length) {
@@ -464,10 +487,16 @@
       }
 
       const verdictRoot = itemInfo.querySelector(".item-review-level");
-      const verdictImage = getImagePayload(
-        context,
-        verdictRoot && verdictRoot.querySelector(".item-rv-lv img, .item-rv-lv-image img, img")
-      );
+      const verdictImageNode = verdictRoot
+        ? Array.from(
+            verdictRoot.querySelectorAll(".item-rv-lv img, .item-rv-lv-image img, img")
+          ).find(
+            (image) =>
+              !isPlaceholderRatingImage(context, image) &&
+              !Visibility.isSubtreeHidden(context, image, verdictRoot)
+          )
+        : null;
+      const verdictImage = getImagePayload(context, verdictImageNode);
       const verdictLines = Visibility.extractVisibleLines(
         context,
         verdictRoot && verdictRoot.querySelector(".item-rv-score"),
@@ -652,7 +681,7 @@
         const scoreImages = Array.from(scoreRoot.querySelectorAll("img")).filter(
           (image) =>
             (!percentRoot || !percentRoot.contains(image)) &&
-            !isPlaceholderRatingImage(image) &&
+            !isPlaceholderRatingImage(context, image) &&
             !Visibility.isSubtreeHidden(context, image, scoreRoot)
         );
         if (!scoreImages.length) {
@@ -695,7 +724,7 @@
     function getValidatedDataImages(context, container) {
       const rawImages = Array.from(container.querySelectorAll("img")).filter(
         (image) =>
-          !isPlaceholderRatingImage(image) &&
+          !isPlaceholderRatingImage(context, image) &&
           !Visibility.isSubtreeHidden(context, image, container)
       );
       if (!rawImages.length) {

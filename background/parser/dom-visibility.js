@@ -410,12 +410,100 @@
     return lines.map(normalizeText).filter(Boolean);
   }
 
+  function parseExactPxValue(rawValue) {
+    const cleaned = String(rawValue || "").replace(/\s*!important\s*$/i, "").trim();
+    const pxMatch = cleaned.match(/^([0-9]+(?:\.[0-9]+)?)(px)?$/i);
+    if (!pxMatch) {
+      return null;
+    }
+
+    const numericValue = Number(pxMatch[1]);
+    return Number.isFinite(numericValue) && (numericValue === 0 || Boolean(pxMatch[2]))
+      ? numericValue
+      : null;
+  }
+
+  function parseInlineCssPixelDimension(styleText, propertyName) {
+    const pattern = new RegExp(`(?:^|;)\\s*${propertyName}\\s*:\\s*([^;]+)`, "gi");
+    let lastValue = null;
+    let match = pattern.exec(styleText);
+
+    while (match) {
+      lastValue = parseExactPxValue(match[1]);
+      match = pattern.exec(styleText);
+    }
+
+    return lastValue;
+  }
+
+  function isTinyLayoutBox(context, node, maxDimension = 6) {
+    if (!node || node.nodeType !== 1) {
+      return false;
+    }
+
+    if (typeof node.getAttribute === "function") {
+      const styleText = node.getAttribute("style") || "";
+      if (styleText) {
+        const inlineWidth = parseInlineCssPixelDimension(styleText, "width");
+        const inlineHeight = parseInlineCssPixelDimension(styleText, "height");
+        if (
+          inlineWidth !== null &&
+          inlineHeight !== null &&
+          inlineWidth <= maxDimension &&
+          inlineHeight <= maxDimension
+        ) {
+          return true;
+        }
+      }
+    }
+
+    if (context) {
+      const computedStyle = getComputedStyleForNode(context, node);
+      if (computedStyle) {
+        const computedWidth = parseExactPxValue(computedStyle.width);
+        const computedHeight = parseExactPxValue(computedStyle.height);
+        if (
+          computedWidth !== null &&
+          computedHeight !== null &&
+          computedWidth > 0 &&
+          computedHeight > 0 &&
+          computedWidth <= maxDimension &&
+          computedHeight <= maxDimension
+        ) {
+          return true;
+        }
+      }
+    }
+
+    if (context && hasActiveLayout(context) && typeof node.getBoundingClientRect === "function") {
+      try {
+        const rect = node.getBoundingClientRect();
+        if (
+          rect &&
+          Number.isFinite(rect.width) &&
+          Number.isFinite(rect.height) &&
+          rect.width > 0 &&
+          rect.height > 0 &&
+          rect.width <= maxDimension &&
+          rect.height <= maxDimension
+        ) {
+          return true;
+        }
+      } catch {
+        return false;
+      }
+    }
+
+    return false;
+  }
+
   return {
     normalizeText,
     getWindowForContext,
     hasActiveLayout,
     isEmptyClipPath,
     isHiddenCssDeclaration,
+    isTinyLayoutBox,
     isNodeHidden,
     isSubtreeHidden,
     extractVisibleText,
