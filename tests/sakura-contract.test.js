@@ -53,8 +53,99 @@ test("SakuraContract validates URLs and allows only raster data URIs or HTTPS Sa
   assert.equal(contract.resolveSakuraImageUrl("data:image/webp;base64,AAAA"), "data:image/webp;base64,AAAA");
   assert.equal(contract.resolveSakuraImageUrl("data:image/svg+xml;base64,PHN2Zz4="), null);
   assert.equal(contract.resolveSakuraImageUrl("data:image/svg+xml,<svg/>"), null);
+  assert.equal(
+    contract.resolveSakuraImageUrl(
+      "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='2'%20height='2'/%3E"
+    ),
+    null
+  );
   assert.equal(contract.resolveSakuraImageUrl("/images/rv_level03.png"), "https://sakura-checker.jp/images/rv_level03.png");
   assert.equal(contract.resolveSakuraImageUrl("https://evil.example/a.png"), null);
+
+  assert.equal(contract.isSpacerImageSrc(contract.SPACER_GIF_SRC), true);
+  assert.equal(
+    contract.isSpacerImageSrc(
+      "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='2'%20height='2'/%3E"
+    ),
+    true
+  );
+  assert.equal(
+    contract.isSpacerImageSrc(
+      `data:image/svg+xml;charset=utf-8;base64,${Buffer.from(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2" viewBox="0 0 2 2"></svg>'
+      ).toString("base64")}`
+    ),
+    true
+  );
+  assert.equal(
+    contract.isSpacerImageSrc(
+      "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='12'%20height='12'%3E%3C!--%20noise%20--%3E%3Crect%20width='12'%20height='12'%20fill='none'/%3E%3C/svg%3E"
+    ),
+    true
+  );
+  assert.equal(
+    contract.isSpacerImageSrc(
+      "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='12'%20height='12'%3E%3Cg%20opacity='0'%3E%3Cpath%20d='M0%200h10v10z'/%3E%3C/g%3E%3C/svg%3E"
+    ),
+    true
+  );
+  assert.equal(
+    contract.isSpacerImageSrc(
+      "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='3'%20height='3'%3E%3Crect%20width='3'%20height='3'%20fill='%23ffffff'/%3E%3C/svg%3E"
+    ),
+    true
+  );
+  assert.equal(
+    contract.isSpacerImageSrc(
+      "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='24'%20height='30'%3E%3Cpath%20d='M0%200h20v20z'/%3E%3C/svg%3E"
+    ),
+    false
+  );
+  assert.equal(
+    contract.isSpacerImageSrc(
+      "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%3E%3Cpath%20d='M0%200h2v2z'/%3E%3C/svg%3E"
+    ),
+    false
+  );
+  assert.equal(
+    contract.isPassiveSvgDataUri(
+      "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2010%2010'%3E%3Crect%20width='10'%20height='10'%20fill='%23fff'/%3E%3C/svg%3E"
+    ),
+    true
+  );
+  assert.equal(
+    contract.isSpacerImageSrc(
+      "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='2'%20height='2'%3E%3Ctext%3E5%3C/text%3E%3C/svg%3E"
+    ),
+    false
+  );
+  assert.equal(
+    contract.isPassiveSvgDataUri(
+      "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='2'%20height='2'%3E%3Ctext%3E5%3C/text%3E%3C/svg%3E"
+    ),
+    false
+  );
+  assert.equal(
+    contract.isSpacerImageSrc(
+      "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%3E%3Cscript%3Ealert(1)%3C/script%3E%3C/svg%3E"
+    ),
+    false
+  );
+  assert.equal(
+    contract.isSpacerImageSrc(
+      "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20onload='alert(1)'/%3E"
+    ),
+    false
+  );
+  assert.equal(
+    contract.isSpacerImageSrc(
+      "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='2'%20height='2'%3E%3Cimage%20href='https://evil.example/x.png'/%3E%3C/svg%3E"
+    ),
+    false
+  );
+  assert.equal(contract.isSpacerImageSrc("data:image/svg+xml,%3Csvg%3E"), false);
+  assert.equal(contract.isSpacerImageSrc("data:image/png;base64,AAAA"), false);
+  assert.equal(contract.isSpacerImageSrc("https://tracker.invalid/pixel.png"), false);
 });
 
 test("ScoreCache expires stale entries and ignores invalid ASINs", async () => {

@@ -80,7 +80,7 @@
       }
     }
 
-    function isPlaceholderImage(image) {
+    function isPlaceholderImage(context, image) {
       if (!image || typeof image.getAttribute !== "function") {
         return true;
       }
@@ -90,7 +90,30 @@
         return true;
       }
 
-      return Contract.isSpacerImageSrc(src);
+      const trimmedSrc = String(src).trim();
+      if (Contract.isSpacerImageSrc(trimmedSrc)) {
+        return true;
+      }
+
+      const alt = Visibility.normalizeText(image.getAttribute("alt") || "");
+      const isPercentAlt = /[%％]/.test(alt);
+      if (
+        !isPercentAlt &&
+        typeof Visibility.isTinyLayoutBox === "function" &&
+        Visibility.isTinyLayoutBox(context, image, 6)
+      ) {
+        if (/^data:image\//i.test(trimmedSrc) && Contract.resolveSakuraImageUrl(trimmedSrc)) {
+          return true;
+        }
+        if (
+          typeof Contract.isPassiveSvgDataUri === "function" &&
+          Contract.isPassiveSvgDataUri(trimmedSrc)
+        ) {
+          return true;
+        }
+      }
+
+      return false;
     }
 
     function getImagePayload(context, image) {
@@ -116,7 +139,7 @@
       };
     }
 
-    function isPercentMarkerGlyph(image) {
+    function isPercentMarkerGlyph(context, image) {
       if (!image || typeof image.getAttribute !== "function") {
         return false;
       }
@@ -132,7 +155,9 @@
         if (
           /(?:^|[\s_-])(?:per|percent)(?:$|[\s_-])/i.test(parentClass) &&
           typeof parent.querySelectorAll === "function" &&
-          parent.querySelectorAll("img").length === 1
+          Array.from(parent.querySelectorAll("img")).filter(
+            (img) => !isPlaceholderImage(context, img) && !Visibility.isSubtreeHidden(context, img, parent)
+          ).length === 1
         ) {
           return true;
         }
@@ -203,7 +228,7 @@
 
       const images = Array.from(container.querySelectorAll("img")).filter(
         (image) =>
-          !isPlaceholderImage(image) && !Visibility.isSubtreeHidden(context, image, container)
+          !isPlaceholderImage(context, image) && !Visibility.isSubtreeHidden(context, image, container)
       );
       return images.some((image) => !getImagePayload(context, image));
     }
@@ -212,7 +237,7 @@
       const glyphs = [];
 
       for (const image of Array.from(bodyRoot.querySelectorAll("img"))) {
-        if (isPlaceholderImage(image) || Visibility.isSubtreeHidden(context, image)) {
+        if (isPlaceholderImage(context, image) || Visibility.isSubtreeHidden(context, image)) {
           continue;
         }
 
@@ -234,7 +259,7 @@
           image,
           payload,
           rect,
-          isPercentMarker: isPercentMarkerGlyph(image),
+          isPercentMarker: isPercentMarkerGlyph(context, image),
         });
       }
 
@@ -300,7 +325,9 @@
         parent !== bodyRoot &&
         parent.nodeType === 1 &&
         extractAsinsFromNode(parent).size === 0 &&
-        parent.querySelectorAll("img").length === commonAncestor.querySelectorAll("img").length &&
+        Array.from(parent.querySelectorAll("img")).every(
+          (img) => commonAncestor.contains(img) || isPlaceholderImage(context, img)
+        ) &&
         Visibility.normalizeText(Visibility.extractVisibleText(context, parent)).length <= 80
       ) {
         tightContainer = parent;
